@@ -103,3 +103,39 @@ smooth at 10k elements on this machine with headroom, and export shares the draw
 vello_cpu. For M1: render on input (not only on the display link) to cut pen latency, cull offscreen
 elements and cache per-element encodings as the document grows, avoid the per-frame intermediate
 texture + blit if vello allows rendering to the drawable, and re-measure on a 120 Hz Retina panel.
+
+# M1 canvas editor — numbers that changed
+
+Same machine (M4 Pro, 75 Hz external display). **120 Hz ProMotion / Retina is still untested.**
+
+## Offscreen GPU, 2880×1800 px (`cargo run --release -p oc-render --example headless`)
+
+Back-to-back frame (encode + submit + GPU wait). M1 draws the real element model: Clean is the
+default look; the renderer culls with the R-tree and draws only what is visible when that is
+≤ 1500 shapes or under half the scene, otherwise it appends a cached world scene.
+
+| scene | fit (M0 → M1) | 100 % (M0 → M1) | PNG export |
+|---|---|---|---|
+| 1k clean | 1.4 → 1.5 ms (p95 2.7) | 1.0 → 0.9 ms | 57 ms |
+| 10k clean | 5.4 → 2.5 ms (p95 2.7) | 3.7 → 0.9 ms (62 visible) | 566 ms |
+| 10k sketchy | 5.4 → 2.9 ms (p95 3.1) | 3.7 → 0.9 ms | 722 ms (M0: 2.0 s) |
+
+Geometry + encode for 10k shapes from cold: 5 ms clean, 24 ms sketchy (M0: 74 ms). Re-encoding from
+the per-shape cache (keyed by element version; moves and rotations reuse it): 1.5–1.9 ms.
+
+## In the app (window 1280×800 pt at 1x, 75 Hz)
+
+| scene | view | render() CPU avg / p95 | CPU+GPU avg / p95 | late frames |
+|---|---|---|---|---|
+| 1k | fit | 3.1 / 3.5 ms | 8.2 / 10.1 ms (M0 5.8) | 0 / 240 |
+| 1k | 100% | 2.7 / 3.4 ms | 4.2 / 5.2 ms (M0 5.2) | 0 / 240 |
+| 10k | fit | 3.9 / 5.2 ms | — | 0 / 77 |
+
+- 1k at fit is now drawn directly (culled) each frame instead of from the cached world scene: more GPU
+  work when everything is visible, still well inside the 13.3 ms budget. 100 % got cheaper.
+- The rest of the run (10k 100 %, and the pen-latency pass) recorded no frames: the window was covered
+  part way through, and wgpu skips frames while it is occluded. Re-run with the window visible:
+  `open -W -n ~/Applications/OpenCanvas.app --args --bench /tmp/bench.txt`.
+- The live shape and pen stroke now draw as soon as input arrives (when ≥ 0.75 of a frame has passed
+  since the last render) instead of waiting for the display link. The latency gain is not measured yet
+  for the reason above.
