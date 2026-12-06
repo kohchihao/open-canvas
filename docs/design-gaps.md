@@ -43,7 +43,8 @@ Rose #562a43. Ink maps to #e4e4ea (mockup).
 
 Every row above is fixed; see `after-light.png` / `after-dark.png` (rectangle selected, as in the
 mockup). The self-test also checks that clicks on the tool capsule, Export and Hide Inspector reach
-them even though they sit in the window's title area, and that the drawing survives quit + reopen.
+them even though they sit in the window's title area, that the View menu item and ⌃⌘I hide and
+show the inspector, and that the drawing survives quit + reopen.
 
 Not matched exactly, and why:
 
@@ -54,6 +55,8 @@ Not matched exactly, and why:
   corners as curves; Hide/Show Inspector is the SF Symbol `sidebar.right`.
 - **Selection frame**: 4 pt outside the shape (mockup about 6), so handles stay close to small shapes.
 - **Top 52 pt of the canvas column** drags the window (as a title bar does) instead of drawing.
+- **Full screen**: the top row stays in place; moving the pointer to the top edge slides in the menu bar
+  and the system title bar with the traffic lights (`fullscreen-light.png`, `fullscreen-hover-light.png`).
 - **Canvas text** is the bundled Inter (agreed for M1), not SF Pro as in the mockup.
 - **Sketchy round corners** come from roughr's path mode; they look a little looser than Excalidraw's.
 - The Claude Code activity card and the sidebar are M3 / M2; their space is left free.

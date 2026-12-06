@@ -15,24 +15,7 @@ struct InspectorView: View {
 
     var body: some View {
         let p = Palette.of(scheme)
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Spacer()
-                Button {
-                    model.showInspector = false
-                } label: {
-                    Image(systemName: "sidebar.right")
-                        .font(.system(size: 15))
-                        .foregroundStyle(p.secondary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Hide the inspector (⌃⌘I)")
-                .accessibilityLabel("Hide Inspector")
-            }
-            .frame(height: 44)
-            .padding(.trailing, Space.s)
+        ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(st.title)
@@ -52,6 +35,29 @@ struct InspectorView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.automatic)
+            // Scroll views extend under the window's top bar, and their top edge effect is an
+            // AppKit backdrop view: it covered the header and took the Hide button's clicks. The
+            // content starts below the header instead, and the header sits on top.
+            .contentMargins(.top, 44, for: .scrollContent)
+            .scrollEdgeEffectHidden(true, for: .all)
+            HStack {
+                Spacer()
+                Button {
+                    model.showInspector = false
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 15))
+                        .foregroundStyle(p.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Hide the inspector (⌃⌘I)")
+                .accessibilityLabel("Hide Inspector")
+            }
+            .frame(height: 44)
+            .padding(.trailing, Space.s)
+            .zIndex(1)
         }
         .padding(.bottom, Space.s)
         .floating(RoundedRectangle(cornerRadius: Space.panelRadius, style: .continuous), p, panel: true)

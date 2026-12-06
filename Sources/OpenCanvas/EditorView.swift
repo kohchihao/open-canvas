@@ -61,9 +61,6 @@ struct EditorView: View {
             }
             .sharedBackgroundVisibility(.hidden)
         }
-        // In full screen macOS moves the toolbar into its own window and draws it as an opaque
-        // strip over our row; without a toolbar the title bar just slides down with the menu bar.
-        .toolbar(model.fullScreen ? .hidden : .visible, for: .windowToolbar)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { n in
             if (n.object as? NSWindow) === model.canvasView?.window { model.fullScreen = true }
         }

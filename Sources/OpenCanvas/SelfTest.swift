@@ -125,12 +125,23 @@ extension CanvasModel {
 
     /// True when a click at `p` (content coordinates, top left origin) lands in the SwiftUI
     /// content, not in the title bar or toolbar views above it.
-    private func reachesContent(_ p: CGPoint) -> Bool {
+    /// The view a click at `p` (content coordinates, top left origin) goes to.
+    private func viewAt(_ p: CGPoint) -> NSView? {
         guard let window = canvasView?.window, let content = window.contentView, let frameView = content.superview
-        else { return false }
+        else { return nil }
         let inWindow = CGPoint(x: p.x, y: content.bounds.height - p.y)
-        guard let hit = frameView.hitTest(frameView.convert(inWindow, from: nil)) else { return false }
-        return hit === content || hit.isDescendant(of: content)
+        return frameView.hitTest(frameView.convert(inWindow, from: nil))
+    }
+
+    /// True when a click at `p` lands on SwiftUI content itself: not the title bar or toolbar
+    /// views, and not an AppKit view (canvas, drag area) under or over the SwiftUI control.
+    private func reachesContent(_ p: CGPoint) -> Bool {
+        guard let hit = viewAt(p), let content = canvasView?.window?.contentView else { return false }
+        var chain: [String] = []
+        var v: NSView? = hit
+        while let cur = v, chain.count < 8 { chain.append("\(Swift.type(of: cur)) \(cur.frame)"); v = cur.superview }
+        note("selftest: hit at \(p): \(chain.joined(separator: " < "))")
+        return hit === content
     }
 
     func runSelfTest(dir: String) async {
@@ -150,6 +161,41 @@ extension CanvasModel {
         check(reachesContent(CGPoint(x: w - Space.panelWidth - Space.panelInset - Space.xl - 20, y: 26))
               && reachesContent(CGPoint(x: w - Space.panelInset - Space.s - 14, y: Space.panelInset + 22)),
               "clicks on Export and on Hide Inspector reach them")
+        let h = canvasView?.bounds.height ?? 0
+        check(reachesContent(CGPoint(x: Space.xl + 4 + 32 + 48 + 16, y: h - Space.xl - 18))
+              && reachesContent(CGPoint(x: Space.xl + 4 + 16, y: h - Space.xl - 18)),
+              "clicks on Zoom In and Zoom Out reach them")
+        // Hide and show the inspector through the View menu item and through ⌃⌘I; when hidden,
+        // the Show Inspector capsule (right end of the toolbar row) must take clicks.
+        func inspectorItem() -> NSMenuItem? {
+            NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items)
+                .first { $0.title == "Hide Inspector" || $0.title == "Show Inspector" }
+        }
+        func menuToggle() async {
+            if let item = inspectorItem(), let menu = item.menu {
+                menu.update()
+                menu.performActionForItem(at: menu.index(of: item))
+            }
+            await pause(700)
+        }
+        func keyToggle() async {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .control],
+                                        timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: canvasView?.window?.windowNumber ?? 0, context: nil,
+                                        characters: "i", charactersIgnoringModifiers: "i", isARepeat: false, keyCode: 34) {
+                _ = NSApp.mainMenu?.performKeyEquivalent(with: e)
+            }
+            await pause(700)
+        }
+        let showAt = CGPoint(x: w - Space.xl - Space.xs - 16, y: 26)
+        await menuToggle()
+        check(!showInspector && reachesContent(showAt), "View › Hide Inspector hides it; Show Inspector takes clicks")
+        await menuToggle()
+        check(showInspector, "View › Show Inspector brings it back")
+        await keyToggle()
+        let hiddenByKey = !showInspector
+        await keyToggle()
+        check(hiddenByKey && showInspector, "⌃⌘I hides and shows the inspector")
         if let close = canvasView?.window?.standardWindowButton(.closeButton), let sup = close.superview {
             let r = sup.convert(close.frame, to: nil)
             note("selftest: close button centre y from top = \((canvasView?.window?.contentView?.bounds.height ?? 0) - r.midY)")

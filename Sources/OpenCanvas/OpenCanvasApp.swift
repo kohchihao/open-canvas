@@ -12,6 +12,10 @@ struct OpenCanvasApp: App {
             EditorView(model: model)
                 // Title, tools and export in the canvas column, plus the inspector.
                 .frame(minWidth: 860, minHeight: 560)
+                // In full screen the toolbar (and with it the title bar and traffic lights) slides
+                // in with the menu bar on hover, instead of staying as an opaque strip over the
+                // top row.
+                .windowToolbarFullScreenVisibility(.onHover)
         }
         .defaultSize(width: 1280, height: 800)
         .commands { EditorCommands(model: model) }
