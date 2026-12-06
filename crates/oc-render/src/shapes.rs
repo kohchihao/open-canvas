@@ -2,7 +2,7 @@
 //! the origin, unrotated), each with a paint and a light-theme colour.
 
 use oc_model::element::parse_hex;
-use oc_model::{Element, FillStyle, Kind, Look, StrokeStyle, geom};
+use oc_model::{Corners, Element, FillStyle, Kind, Look, StrokeStyle, geom};
 use vello::kurbo::{BezPath, Line, ParamCurve, PathEl, Point, Rect, Shape, Stroke};
 use vello::peniko::Color;
 
@@ -75,7 +75,11 @@ pub fn build(e: &Element) -> Built {
     let stroke_color = color(&st.stroke, st.opacity);
     let fill_color = color(&st.fill, st.opacity);
     let sw = st.stroke_width.max(0.5);
-    let outline_pen = outline_stroke(sw, st.stroke_style);
+    // Sketchy lines are thin, doubled strokes; a heavier pen keeps them as present as Clean ones.
+    let outline_pen = match st.look {
+        Look::Sketchy => outline_stroke(sw * 1.35, st.stroke_style),
+        Look::Clean => outline_stroke(sw, st.stroke_style),
+    };
     let (w, h) = (e.width, e.height);
     let mut prims = Vec::new();
 
@@ -97,7 +101,7 @@ pub fn build(e: &Element) -> Built {
                 if let Some(head) = &head {
                     let barbs: Vec<Point> = head.elements().iter().filter_map(end_point).collect();
                     let o = rough::options(st.seed.wrapping_add(1), sw, FillStyle::None);
-                    push_rough(&mut prims, rough::polyline(&barbs, o), &pen(sw), sw, stroke_color, fill_color);
+                    push_rough(&mut prims, rough::polyline(&barbs, o), &pen(sw * 1.35), sw, stroke_color, fill_color);
                 }
             } else {
                 prims.push(Prim { path: geom::polyline(&pts), paint: Paint::Stroke(outline_pen), color: stroke_color });
@@ -111,8 +115,12 @@ pub fn build(e: &Element) -> Built {
             if st.look == Look::Sketchy && !tiny {
                 let o = rough::options(st.seed, sw, st.fill_style);
                 let pieces = match e.kind {
+                    Kind::Rectangle if st.corners == Corners::Round && w.min(h) >= 16.0 => {
+                        rough::path(&geom::outline(e), o)
+                    }
                     Kind::Rectangle => rough::rectangle(w, h, o),
                     Kind::Ellipse => rough::ellipse(w, h, o),
+                    Kind::Diamond if st.corners == Corners::Round && w.min(h) >= 16.0 => rough::path(&geom::outline(e), o),
                     _ => rough::polygon(&diamond_points(e.local_rect()), o),
                 };
                 push_rough(&mut prims, pieces, &outline_pen, sw, stroke_color, fill_color);
@@ -233,9 +241,13 @@ mod tests {
         ];
         for look in [Look::Clean, Look::Sketchy] {
             for fill_style in [FillStyle::None, FillStyle::Hachure, FillStyle::CrossHatch, FillStyle::Solid] {
-                for stroke_style in [StrokeStyle::Solid, StrokeStyle::Dashed, StrokeStyle::Dotted] {
+                for (stroke_style, corners) in [
+                    (StrokeStyle::Solid, Corners::Round),
+                    (StrokeStyle::Dashed, Corners::Sharp),
+                    (StrokeStyle::Dotted, Corners::Round),
+                ] {
                     for k in &kinds {
-                        let style = Style { look, fill_style, stroke_style, ..Style::default() };
+                        let style = Style { look, fill_style, stroke_style, corners, ..Style::default() };
                         let b = build(&el(k.clone(), style));
                         assert!(!b.prims.is_empty(), "{k:?} {look:?} {fill_style:?}");
                     }

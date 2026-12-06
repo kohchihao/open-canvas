@@ -233,7 +233,7 @@ fn text_commit_creates_edits_and_deletes() {
     assert!(t.is_new);
     let id = e.commit_text("Hello").unwrap();
     let el = e.doc.scene.get(&id).unwrap().clone();
-    assert!(el.width > 20.0 && el.height > 20.0);
+    assert!(el.width > 20.0 && el.height > 14.0);
     assert_eq!(e.doc.undo_label(), Some("Add Text"));
     assert_eq!(e.tool, Tool::Select);
     let t = e.begin_text(Some(id.clone()), Point::ZERO, false).unwrap();

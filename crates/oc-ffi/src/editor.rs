@@ -122,7 +122,8 @@ pub struct TextEdit {
 }
 
 /// Text sizes offered in the inspector (Small, Medium, Large, Extra Large).
-pub const FONT_SIZES: [f64; 4] = [16.0, 20.0, 28.0, 36.0];
+/// Small (14, labels in shapes, the default), Medium, Large, Extra Large.
+pub const FONT_SIZES: [f64; 4] = [14.0, 20.0, 28.0, 36.0];
 
 pub struct Editor {
     pub doc: Document,
@@ -182,7 +183,7 @@ impl Editor {
             selection: Vec::new(),
             tool: Tool::Select,
             style: Style::default(),
-            font_size: FONT_SIZES[1],
+            font_size: FONT_SIZES[0],
             camera: Camera::default(),
             gesture: Gesture::None,
             live: HashSet::new(),

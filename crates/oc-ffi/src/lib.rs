@@ -10,7 +10,7 @@ mod session;
 mod stats;
 
 pub use editor::{Handle, Hover, Tool};
-pub use session::{Align, CanvasError, CanvasSession, CanvasTitle, Dash, EditorState, Fill, FrameReport, ShapeLook, TextEditInfo};
+pub use session::{Align, CanvasError, CanvasSession, CanvasTitle, CornerStyle, Dash, EditorState, Fill, FrameReport, ShapeLook, TextEditInfo};
 pub use stats::FrameStats;
 
 /// Text sizes the inspector offers (Small, Medium, Large, Extra Large).

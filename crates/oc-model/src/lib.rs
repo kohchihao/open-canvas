@@ -6,7 +6,7 @@ pub mod history;
 pub mod scene;
 pub mod zindex;
 
-pub use element::{Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign};
+pub use element::{Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign};
 pub use history::{Change, Document, Transaction};
 pub use kurbo;
 pub use scene::Scene;

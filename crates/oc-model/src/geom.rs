@@ -2,7 +2,7 @@
 
 use kurbo::{BezPath, Ellipse, Line, ParamCurveNearest, PathSeg, Point, Rect, RoundedRect, Shape, Vec2};
 
-use crate::element::{Element, Kind};
+use crate::element::{Corners, Element, Kind};
 
 /// Corner radius of rectangles: 12 pt, at most a quarter of the short side.
 pub fn corner_radius(w: f64, h: f64) -> f64 {
@@ -31,13 +31,40 @@ pub fn polyline(points: &[Point]) -> BezPath {
     p
 }
 
+/// A diamond with its corners rounded (radius about a quarter of the short half-diagonal, ≤ 12).
+pub fn round_diamond(r: Rect) -> BezPath {
+    let c = r.center();
+    let pts = [Point::new(c.x, r.y0), Point::new(r.x1, c.y), Point::new(c.x, r.y1), Point::new(r.x0, c.y)];
+    let side = pts[0].distance(pts[1]);
+    let cut = (corner_radius(r.width(), r.height()) * 1.2).min(side * 0.3);
+    if cut < 0.5 {
+        return diamond(r);
+    }
+    let toward = |a: Point, b: Point| a + (b - a) * (cut / a.distance(b));
+    let mut p = BezPath::new();
+    for i in 0..4 {
+        let (prev, cur, next) = (pts[(i + 3) % 4], pts[i], pts[(i + 1) % 4]);
+        let (a, b) = (toward(cur, prev), toward(cur, next));
+        if i == 0 {
+            p.move_to(a);
+        } else {
+            p.line_to(a);
+        }
+        p.quad_to(cur, b);
+    }
+    p.close_path();
+    p
+}
+
 /// The clean outline of an element in its local frame. Lines, arrows and drawings are open paths.
 pub fn outline(e: &Element) -> BezPath {
     let r = e.local_rect();
     match &e.kind {
+        Kind::Rectangle if e.style.corners == Corners::Sharp => r.to_path(0.1),
         Kind::Rectangle => RoundedRect::from_rect(r, corner_radius(r.width(), r.height())).to_path(0.1),
         Kind::Ellipse => Ellipse::from_rect(r).to_path(0.1),
-        Kind::Diamond => diamond(r),
+        Kind::Diamond if e.style.corners == Corners::Sharp => diamond(r),
+        Kind::Diamond => round_diamond(r),
         Kind::Line { .. } | Kind::Arrow { .. } | Kind::Freedraw { .. } => polyline(&e.local_points()),
         Kind::Text { .. } => r.to_path(0.1),
     }
@@ -57,8 +84,9 @@ pub fn arrowhead(points: &[Point], stroke_width: f64) -> Option<BezPath> {
         return None;
     }
     let dir = dir.normalize();
-    let len = (10.0 + stroke_width * 3.0).min(tip.distance(points[0]) * 0.5).max(4.0);
-    let a = 0.45_f64; // ~26 degrees
+    // An open chevron as in the mockup: 10 pt barbs at ~37 degrees for a 2 pt line.
+    let len = (8.0 + stroke_width).min(tip.distance(points[0]) * 0.5).max(4.0);
+    let a = 0.64_f64;
     let rot = |v: Vec2, t: f64| Vec2::new(v.x * t.cos() - v.y * t.sin(), v.x * t.sin() + v.y * t.cos());
     let l = tip - rot(dir, a) * len;
     let r = tip - rot(dir, -a) * len;

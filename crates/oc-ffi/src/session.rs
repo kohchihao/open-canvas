@@ -41,6 +41,30 @@ impl From<Look> for ShapeLook {
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CornerStyle {
+    Sharp,
+    Round,
+}
+
+impl From<CornerStyle> for oc_model::Corners {
+    fn from(c: CornerStyle) -> Self {
+        match c {
+            CornerStyle::Sharp => oc_model::Corners::Sharp,
+            CornerStyle::Round => oc_model::Corners::Round,
+        }
+    }
+}
+
+impl From<oc_model::Corners> for CornerStyle {
+    fn from(c: oc_model::Corners) -> Self {
+        match c {
+            oc_model::Corners::Sharp => CornerStyle::Sharp,
+            oc_model::Corners::Round => CornerStyle::Round,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
     None,
     Hachure,
@@ -144,6 +168,11 @@ pub struct EditorState {
     pub version: u64,
     pub tool: Tool,
     pub selection_count: u64,
+    /// Inspector title: the selected shape's kind ("Rectangle"), "3 Shapes", or "Canvas".
+    pub title: String,
+    /// The selection (or the tool) has corners to choose (rectangles, diamonds).
+    pub has_corners: bool,
+    pub corners: CornerStyle,
     /// The selection holds text (shows the text size row).
     pub has_text: bool,
     /// The selection holds a shape with an inside (shows the fill rows).
@@ -270,11 +299,11 @@ impl State {
     fn draw_overlay(&mut self) {
         let scale = self.scale;
         let to_dev = Affine::scale(scale);
-        let accent = self.theme.map_line(palette::ACCENT);
-        let handle_fill = match self.theme {
-            Theme::Light => Color::WHITE,
-            Theme::Dark => Color::from_rgb8(0x2a, 0x2a, 0x2e),
-        };
+        // The Space accent, as in the mockup in both themes; handles are white squares.
+        let accent = oc_model::element::parse_hex(&self.title.space_color)
+            .map(|[r, g, b, _]| Color::from_rgb8(r, g, b))
+            .unwrap_or(palette::ACCENT);
+        let handle_fill = Color::WHITE;
         let cam = self.ed.camera;
         let f = &mut self.frame;
         if let Some(m) = self.ed.marquee() {
@@ -306,7 +335,7 @@ impl State {
                 if i == 0 { p.move_to(q) } else { p.line_to(q) }
             }
             p.close_path();
-            Painter::stroke(f, to_dev, &p, &pen(1.25), accent);
+            Painter::stroke(f, to_dev, &p, &pen(1.5), accent);
         }
         if self.ed.is_dragging() {
             return; // handles get in the way while moving
@@ -315,10 +344,10 @@ impl State {
             let path = if h == Handle::Rotate || h == Handle::Start || h == Handle::End {
                 Circle::new(at, 4.5).to_path(0.1)
             } else {
-                Rect::from_center_size(at, (8.0, 8.0)).to_rounded_rect(2.0).to_path(0.1)
+                Rect::from_center_size(at, (8.0, 8.0)).to_path(0.1)
             };
             Painter::fill(f, to_dev, &path, handle_fill);
-            Painter::stroke(f, to_dev, &path, &pen(1.25), accent);
+            Painter::stroke(f, to_dev, &path, &pen(1.5), accent);
         }
     }
 }
@@ -431,10 +460,23 @@ impl CanvasSession {
         } else {
             sel.iter().any(|e| e.kind.is_box())
         };
+        let has_corners = if sel.is_empty() {
+            matches!(ed.tool, Tool::Select | Tool::Rectangle | Tool::Diamond)
+        } else {
+            sel.iter().any(|e| e.kind.has_corners())
+        };
+        let title = match sel.as_slice() {
+            [] => "Canvas".to_string(),
+            [e] => e.kind.name().to_string(),
+            many => format!("{} Shapes", many.len()),
+        };
         EditorState {
             version: ed.ui_version,
             tool: ed.tool,
             selection_count: sel.len() as u64,
+            title,
+            has_corners,
+            corners: style.corners.into(),
             has_text,
             has_fill,
             stroke: style.stroke.clone(),
@@ -574,6 +616,10 @@ impl CanvasSession {
 
     pub fn set_look(&self, look: ShapeLook) {
         self.edit(|ed| ed.apply_style("Change Look", |s| s.look = look.into()));
+    }
+
+    pub fn set_corners(&self, corners: CornerStyle) {
+        self.edit(|ed| ed.apply_style("Change Corners", |s| s.corners = corners.into()));
     }
 
     pub fn set_font_size(&self, size: f64) {

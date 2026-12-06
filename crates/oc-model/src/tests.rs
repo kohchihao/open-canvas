@@ -1,6 +1,6 @@
-use kurbo::{Point, Rect};
+use kurbo::{Point, Rect, Shape};
 
-use crate::element::{Element, FillStyle, Kind, Style};
+use crate::element::{Corners, Element, FillStyle, Kind, Style};
 use crate::geom;
 use crate::history::Document;
 use crate::scene::Scene;
@@ -157,4 +157,23 @@ fn new_edit_clears_redo_and_cancel_restores() {
     d.cancel();
     assert!(!d.scene.get(&other).unwrap().is_deleted);
     let _ = id;
+}
+
+#[test]
+fn corners_default_round_and_change_the_outline() {
+    let mut e = Element::new(Kind::Rectangle, Rect::new(0.0, 0.0, 100.0, 60.0), Style::default(), "a0".into());
+    assert_eq!(e.style.corners, Corners::Round);
+    // Documents saved before corners existed load as round.
+    let mut v: serde_json::Value = serde_json::to_value(&e).unwrap();
+    v["style"].as_object_mut().unwrap().remove("corners");
+    let old: Element = serde_json::from_value(v).unwrap();
+    assert_eq!(old.style.corners, Corners::Round);
+    // A sharp corner is part of the shape, a round one is not.
+    assert!(!geom::outline(&e).contains(Point::new(0.5, 0.5)));
+    e.style.corners = Corners::Sharp;
+    assert!(geom::outline(&e).contains(Point::new(0.5, 0.5)));
+    let mut d = Element::new(Kind::Diamond, Rect::new(0.0, 0.0, 100.0, 60.0), Style::default(), "a1".into());
+    let round = geom::outline(&d).area().abs();
+    d.style.corners = Corners::Sharp;
+    assert!(geom::outline(&d).area().abs() > round);
 }

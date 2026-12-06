@@ -30,6 +30,15 @@ pub mod palette {
     pub const MINT: Color = Color::from_rgb8(0xd4, 0xec, 0xdd);
     pub const ROSE: Color = Color::from_rgb8(0xf4, 0xd8, 0xe6);
     pub const FILLS: [Color; 4] = [TINT, SAND, MINT, ROSE];
+    /// Dark-theme values for the swatches. Ink and Tint come from the mockup; the other fills are
+    /// deeper, more saturated versions of the pastels so the four stay apart on #1b1b1d.
+    pub const DARK: [(Color, Color); 5] = [
+        (INK, Color::from_rgb8(0xe4, 0xe4, 0xea)),
+        (TINT, Color::from_rgb8(0x2e, 0x31, 0x50)),
+        (SAND, Color::from_rgb8(0x5a, 0x4c, 0x1c)),
+        (MINT, Color::from_rgb8(0x1f, 0x4a, 0x35)),
+        (ROSE, Color::from_rgb8(0x56, 0x2a, 0x43)),
+    ];
 }
 
 impl Theme {
@@ -54,6 +63,11 @@ impl Theme {
         match self {
             Theme::Light => c,
             Theme::Dark => {
+                // The inspector's swatches have hand-picked dark values (mockup + distinguishable fills).
+                let rgba = c.to_rgba8();
+                if let Some((_, dark)) = palette::DARK.iter().find(|(l, _)| l.to_rgba8().to_u8_array()[..3] == rgba.to_u8_array()[..3]) {
+                    return dark.with_alpha(c.components[3]);
+                }
                 let [l, ch, h, a] = c.convert::<Oklch>().components;
                 let l2 = (1.15 - l).clamp(0.28, 0.92);
                 AlphaColor::<Oklch>::new([l2, ch * 0.85, h, a]).convert::<Srgb>()

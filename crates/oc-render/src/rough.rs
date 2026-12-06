@@ -57,6 +57,11 @@ pub fn polyline(points: &[Point], o: Options) -> Vec<Piece> {
     pieces(Generator::default().linear_path::<f64>(&pts(points), false, &Some(o)))
 }
 
+/// Any closed outline (round rectangles and diamonds), through roughr's SVG path support.
+pub fn path(outline: &BezPath, o: Options) -> Vec<Piece> {
+    pieces(Generator::default().path::<f64>(outline.to_svg(), &Some(o)))
+}
+
 fn pieces(d: Drawable<f64>) -> Vec<Piece> {
     d.sets
         .iter()

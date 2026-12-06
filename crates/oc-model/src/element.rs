@@ -33,6 +33,15 @@ pub enum Look {
     Sketchy,
 }
 
+/// Corners of rectangles and diamonds. Round is the default (12 pt on rectangles).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corners {
+    Sharp,
+    #[default]
+    Round,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextAlign {
@@ -54,6 +63,9 @@ pub struct Style {
     /// 0..=1
     pub opacity: f64,
     pub look: Look,
+    /// Missing in documents saved before corners existed: those were round.
+    #[serde(default)]
+    pub corners: Corners,
     pub seed: u64,
 }
 
@@ -70,6 +82,7 @@ impl Default for Style {
             stroke_style: StrokeStyle::Solid,
             opacity: 1.0,
             look: Look::Clean,
+            corners: Corners::Round,
             seed: 1,
         }
     }
@@ -105,6 +118,11 @@ impl Kind {
             Kind::Freedraw { .. } => "Drawing",
             Kind::Text { .. } => "Text",
         }
+    }
+
+    /// Rectangles and diamonds can have sharp or round corners.
+    pub fn has_corners(&self) -> bool {
+        matches!(self, Kind::Rectangle | Kind::Diamond)
     }
 
     pub fn is_box(&self) -> bool {
