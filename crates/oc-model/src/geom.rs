@@ -1,0 +1,123 @@
+//! Clean geometry of each kind (local frame) and precise hit-testing.
+
+use kurbo::{BezPath, Ellipse, Line, ParamCurveNearest, PathSeg, Point, Rect, RoundedRect, Shape, Vec2};
+
+use crate::element::{Element, Kind};
+
+/// Corner radius of rectangles: 12 pt, at most a quarter of the short side.
+pub fn corner_radius(w: f64, h: f64) -> f64 {
+    12.0_f64.min(w.abs().min(h.abs()) * 0.25)
+}
+
+pub fn diamond(r: Rect) -> BezPath {
+    let c = r.center();
+    let mut p = BezPath::new();
+    p.move_to((c.x, r.y0));
+    p.line_to((r.x1, c.y));
+    p.line_to((c.x, r.y1));
+    p.line_to((r.x0, c.y));
+    p.close_path();
+    p
+}
+
+pub fn polyline(points: &[Point]) -> BezPath {
+    let mut p = BezPath::new();
+    if let Some(first) = points.first() {
+        p.move_to(*first);
+        for q in &points[1..] {
+            p.line_to(*q);
+        }
+    }
+    p
+}
+
+/// The clean outline of an element in its local frame. Lines, arrows and drawings are open paths.
+pub fn outline(e: &Element) -> BezPath {
+    let r = e.local_rect();
+    match &e.kind {
+        Kind::Rectangle => RoundedRect::from_rect(r, corner_radius(r.width(), r.height())).to_path(0.1),
+        Kind::Ellipse => Ellipse::from_rect(r).to_path(0.1),
+        Kind::Diamond => diamond(r),
+        Kind::Line { .. } | Kind::Arrow { .. } | Kind::Freedraw { .. } => polyline(&e.local_points()),
+        Kind::Text { .. } => r.to_path(0.1),
+    }
+}
+
+/// The two barbs of an arrowhead at the end of `points` (local frame).
+pub fn arrowhead(points: &[Point], stroke_width: f64) -> Option<BezPath> {
+    let n = points.len();
+    if n < 2 {
+        return None;
+    }
+    let tip = points[n - 1];
+    // Use the last point far enough from the tip for a stable direction.
+    let from = points[..n - 1].iter().rev().find(|p| p.distance(tip) > 1.0).copied().unwrap_or(points[0]);
+    let dir = tip - from;
+    if dir.hypot() < 1e-6 {
+        return None;
+    }
+    let dir = dir.normalize();
+    let len = (10.0 + stroke_width * 3.0).min(tip.distance(points[0]) * 0.5).max(4.0);
+    let a = 0.45_f64; // ~26 degrees
+    let rot = |v: Vec2, t: f64| Vec2::new(v.x * t.cos() - v.y * t.sin(), v.x * t.sin() + v.y * t.cos());
+    let l = tip - rot(dir, a) * len;
+    let r = tip - rot(dir, -a) * len;
+    let mut p = BezPath::new();
+    p.move_to(l);
+    p.line_to(tip);
+    p.line_to(r);
+    Some(p)
+}
+
+fn distance_to_path(path: &BezPath, p: Point) -> f64 {
+    path.segments()
+        .map(|s: PathSeg| s.nearest(p, 0.1).distance_sq)
+        .fold(f64::INFINITY, f64::min)
+        .sqrt()
+}
+
+fn distance_to_polyline(points: &[Point], p: Point) -> f64 {
+    match points.len() {
+        0 => f64::INFINITY,
+        1 => points[0].distance(p),
+        _ => points
+            .windows(2)
+            .map(|w| Line::new(w[0], w[1]).nearest(p, 0.1).distance_sq)
+            .fold(f64::INFINITY, f64::min)
+            .sqrt(),
+    }
+}
+
+/// Does `world` (a point) hit the element, within `tolerance` world units of its stroke?
+/// Filled shapes and text also hit inside.
+pub fn hit_test(e: &Element, world: Point, tolerance: f64) -> bool {
+    if e.is_deleted {
+        return false;
+    }
+    if !e.world_bounds().inflate(tolerance, tolerance).contains(world) {
+        return false;
+    }
+    let local = e.transform().inverse() * world;
+    let reach = tolerance + e.style.stroke_width / 2.0;
+    match &e.kind {
+        Kind::Text { .. } => e.local_rect().inflate(tolerance, tolerance).contains(local),
+        Kind::Line { .. } | Kind::Arrow { .. } => distance_to_polyline(&e.local_points(), local) <= reach,
+        Kind::Freedraw { .. } => distance_to_polyline(&e.local_points(), local) <= reach + e.style.stroke_width,
+        _ => {
+            let path = outline(e);
+            (e.style.has_fill() && path.contains(local)) || distance_to_path(&path, local) <= reach
+        }
+    }
+}
+
+/// Is the element entirely inside a world rectangle (marquee selection)?
+pub fn inside(e: &Element, r: Rect) -> bool {
+    let b = e.transform().transform_rect_bbox(e.local_rect());
+    !e.is_deleted && r.contains(b.origin()) && r.contains(Point::new(b.x1, b.y1))
+}
+
+/// Does the segment a→b (world) touch the element? Used by the eraser.
+pub fn segment_hits(e: &Element, a: Point, b: Point, tolerance: f64) -> bool {
+    let steps = ((a.distance(b) / (tolerance.max(1.0))).ceil() as usize).clamp(1, 64);
+    (0..=steps).any(|i| hit_test(e, a.lerp(b, i as f64 / steps as f64), tolerance))
+}

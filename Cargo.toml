@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oc-render", "crates/oc-ffi"]
+members = ["crates/oc-model", "crates/oc-render", "crates/oc-ffi"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,12 @@ vello_cpu = "0.4"
 roughr = "0.14"
 uniffi = "0.33"
 log = "0.4"
+kurbo = { version = "0.13", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v7", "serde"] }
+parley = "0.14"
+rusqlite = "0.43"
 
 [profile.release]
 opt-level = 3
