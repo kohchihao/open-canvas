@@ -1,0 +1,4 @@
+[bindings.swift]
+module_name = "OpenCanvasCore"
+ffi_module_name = "OpenCanvasCoreFFI"
+ffi_module_filename = "OpenCanvasCoreFFI"

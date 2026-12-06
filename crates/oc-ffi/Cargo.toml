@@ -1,0 +1,22 @@
+[package]
+name = "oc-ffi"
+description = "UniFFI surface of the OpenCanvas core for the SwiftUI shell."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "opencanvas_core"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+oc-render = { path = "../oc-render" }
+uniffi = { workspace = true, features = ["cli"] }
+log = { workspace = true }
+thiserror = "2"
+vello = { workspace = true }

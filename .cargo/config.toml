@@ -1,0 +1,7 @@
+[build]
+# Apple Silicon only.
+target = "aarch64-apple-darwin"
+
+[env]
+# Must match LSMinimumSystemVersion in Info.plist.in and .macOS(.v26) in Package.swift.
+MACOSX_DEPLOYMENT_TARGET = "26.0"
