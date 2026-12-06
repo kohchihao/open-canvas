@@ -7,35 +7,34 @@ use std::f64::consts::PI;
 
 use vello::kurbo::{BezPath, Circle, Point, Shape, Vec2};
 
-use crate::doc::StrokePoint;
-
 /// How much each new point is pulled towards the previous one (0 = raw input, 1 = frozen).
 const STREAMLINE: f64 = 0.45;
 /// How strongly pressure changes the width (0 = constant width).
 const THINNING: f64 = 0.55;
 
-pub fn outline(points: &[StrokePoint], size: f64, simulate_pressure: bool) -> BezPath {
+/// `points` are (x, y, pressure 0..1); `size` is the nominal pen diameter.
+pub fn outline(points: &[[f64; 3]], size: f64, simulate_pressure: bool) -> BezPath {
     let Some(first) = points.first() else {
         return BezPath::new();
     };
 
     // 1. Streamline and drop points too close together.
     let min_step = (size * 0.1).max(0.25);
-    let mut pts: Vec<(Point, f64)> = vec![(Point::new(first.x, first.y), first.pressure as f64)];
+    let mut pts: Vec<(Point, f64)> = vec![(Point::new(first[0], first[1]), first[2])];
     for p in &points[1..] {
-        let raw = Point::new(p.x, p.y);
+        let raw = Point::new(p[0], p[1]);
         let (last, _) = *pts.last().unwrap();
         let smoothed = last.lerp(raw, 1.0 - STREAMLINE);
         if smoothed.distance(last) < min_step {
             continue;
         }
-        pts.push((smoothed, p.pressure as f64));
+        pts.push((smoothed, p[2]));
     }
     if let Some(last) = points.last() {
         // Always end exactly where the pen lifted.
-        let end = Point::new(last.x, last.y);
+        let end = Point::new(last[0], last[1]);
         if pts.len() > 1 && pts.last().unwrap().0.distance(end) > 0.01 {
-            pts.push((end, last.pressure as f64));
+            pts.push((end, last[2]));
         }
     }
 
