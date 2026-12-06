@@ -21,6 +21,7 @@ let package = Package(
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("Foundation"),
                 .linkedLibrary("objc"),
+                .linkedLibrary("sqlite3"),
             ]
         ),
         .target(

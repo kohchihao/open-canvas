@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import OpenCanvasCore
 import QuartzCore
 import SwiftUI
@@ -7,24 +8,32 @@ struct CanvasRepresentable: NSViewRepresentable {
     let model: CanvasModel
 
     func makeNSView(context: Context) -> CanvasNSView {
-        CanvasNSView(model: model)
+        let view = CanvasNSView(model: model)
+        model.canvasView = view
+        return view
     }
 
     func updateNSView(_ view: CanvasNSView, context: Context) {}
 }
 
-/// An NSView backed by a CAMetalLayer that Rust (wgpu + vello) renders into.
-final class CanvasNSView: NSView {
+/// An NSView backed by a CAMetalLayer that Rust (wgpu + vello) renders into. It forwards input
+/// to the session, sets the cursor, and hosts the text view while a text is being typed.
+final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     private let model: CanvasModel
     private let metalLayer = CAMetalLayer()
     private var attached = false
     private var link: CADisplayLink?
+    private var spaceHeld = false
+    private var panning: CGPoint?
+    private var textView: CanvasTextView?
+    private var textEdit: TextEditInfo?
 
     init(model: CanvasModel) {
         self.model = model
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
+        CanvasNSView.registerFont()
     }
 
     @available(*, unavailable)
@@ -37,6 +46,18 @@ final class CanvasNSView: NSView {
 
     private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
+    /// Registers the bundled Inter (from the Rust core) so the text view matches the canvas.
+    private static let registerFont: () -> Void = {
+        var done = false
+        return {
+            guard !done else { return }
+            done = true
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("OpenCanvas-Inter.ttf")
+            try? Data(bundledFont()).write(to: url)
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+    }()
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else {
@@ -45,8 +66,10 @@ final class CanvasNSView: NSView {
             return
         }
         window?.makeFirstResponder(self)
+        window?.acceptsMouseMovedEvents = true
         metalLayer.contentsScale = scale
         attachIfNeeded()
+        updateAppearance()
         if link == nil {
             let link = displayLink(target: self, selector: #selector(step(_:)))
             link.add(to: .main, forMode: .common)
@@ -61,6 +84,7 @@ final class CanvasNSView: NSView {
             model.adapter = try model.session.attachSurface(
                 layerPtr: pointer, width: bounds.width, height: bounds.height, scale: scale)
             attached = true
+            model.refresh()
         } catch {
             model.note("could not attach Metal layer: \(error)")
         }
@@ -83,11 +107,30 @@ final class CanvasNSView: NSView {
         }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        model.dark = dark
+        model.session.setDark(dark: dark)
+        textView?.applyColor(model: model)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
+    }
+
     @objc private func step(_ link: CADisplayLink) {
         model.tick(link, viewSize: bounds.size)
     }
 
-    // MARK: Input
+    // MARK: Pointer
 
     private func point(_ event: NSEvent) -> CGPoint {
         convert(event.locationInWindow, from: nil)
@@ -99,19 +142,106 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         let p = point(event)
+        if textView != nil {
+            // A click outside the text being typed commits it and does nothing else.
+            commitText()
+            return
+        }
+        if spaceHeld {
+            panning = p
+            NSCursor.closedHand.set()
+            return
+        }
+        let shift = event.modifierFlags.contains(.shift)
+        switch model.tool {
+        case .text:
+            beginText(id: model.session.textAt(x: p.x, y: p.y), at: p, inShape: true)
+            return
+        case .select where event.clickCount == 2:
+            beginText(id: model.session.textAt(x: p.x, y: p.y), at: p, inShape: true)
+            return
+        default:
+            break
+        }
         model.session.pointerDown(
-            x: p.x, y: p.y, pressure: event.pressure, hasPressure: hasPressure(event), timestamp: event.timestamp)
+            x: p.x, y: p.y, shift: shift, pressure: event.pressure, hasPressure: hasPressure(event),
+            timestamp: event.timestamp)
+        model.inputArrived()
+        model.refresh()
     }
 
     override func mouseDragged(with event: NSEvent) {
         let p = point(event)
-        model.session.pointerDrag(x: p.x, y: p.y, pressure: event.pressure, timestamp: event.timestamp)
+        if let last = panning {
+            model.session.scroll(dx: p.x - last.x, dy: p.y - last.y)
+            panning = p
+            model.inputArrived()
+            return
+        }
+        model.session.pointerDrag(
+            x: p.x, y: p.y, shift: event.modifierFlags.contains(.shift), pressure: event.pressure,
+            timestamp: event.timestamp)
+        model.inputArrived()
     }
 
     override func mouseUp(with event: NSEvent) {
         let p = point(event)
-        model.session.pointerUp(x: p.x, y: p.y, pressure: event.pressure, timestamp: event.timestamp)
+        if panning != nil {
+            panning = nil
+            updateCursor(at: p)
+            return
+        }
+        model.session.pointerUp(
+            x: p.x, y: p.y, shift: event.modifierFlags.contains(.shift), pressure: event.pressure,
+            timestamp: event.timestamp)
+        model.inputArrived()
+        model.refresh()
+        updateCursor(at: p)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateCursor(at: point(event))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updateCursor(at: point(event))
+    }
+
+    private func updateCursor(at p: CGPoint) {
+        if spaceHeld {
+            (panning == nil ? NSCursor.openHand : NSCursor.closedHand).set()
+            return
+        }
+        switch model.tool {
+        case .select:
+            switch model.session.hover(x: p.x, y: p.y) {
+            case .handle(let handle, _):
+                cursor(for: handle).set()
+            case .shape, .canvas:
+                NSCursor.arrow.set()
+            }
+        case .text:
+            NSCursor.iBeam.set()
+        default:
+            NSCursor.crosshair.set()
+        }
+    }
+
+    private func cursor(for handle: Handle) -> NSCursor {
+        switch handle {
+        case .n: .frameResize(position: .top, directions: .all)
+        case .s: .frameResize(position: .bottom, directions: .all)
+        case .e: .frameResize(position: .right, directions: .all)
+        case .w: .frameResize(position: .left, directions: .all)
+        case .ne: .frameResize(position: .topRight, directions: .all)
+        case .nw: .frameResize(position: .topLeft, directions: .all)
+        case .se: .frameResize(position: .bottomRight, directions: .all)
+        case .sw: .frameResize(position: .bottomLeft, directions: .all)
+        case .rotate: .crosshair
+        case .start, .end: .crosshair
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -122,19 +252,191 @@ final class CanvasNSView: NSView {
         } else {
             model.session.scroll(dx: event.scrollingDeltaX * factor, dy: event.scrollingDeltaY * factor)
         }
+        moveTextViewWithCanvas()
     }
 
     override func magnify(with event: NSEvent) {
         let p = point(event)
         model.session.magnify(factor: 1 + event.magnification, x: p.x, y: p.y)
+        moveTextViewWithCanvas()
+    }
+
+    // MARK: Keyboard (tool letters are menu key equivalents, see the Tools menu)
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .control, .option])
+        let shift = event.modifierFlags.contains(.shift)
+        let step: Double = shift ? 10 : 1
+        switch event.keyCode {
+        case 49:  // Space: hold to pan
+            if !event.isARepeat {
+                spaceHeld = true
+                NSCursor.openHand.set()
+            }
+        case 53:  // Escape
+            model.perform { model.session.escape() }
+        case 51, 117:  // Delete, Forward Delete
+            model.perform { model.session.deleteSelection() }
+        case 123: model.perform { model.session.nudge(dx: -step, dy: 0) }
+        case 124: model.perform { model.session.nudge(dx: step, dy: 0) }
+        case 125: model.perform { model.session.nudge(dx: 0, dy: step) }
+        case 126: model.perform { model.session.nudge(dx: 0, dy: -step) }
+        case 18 where shift && flags.isEmpty:  // ⇧1
+            model.zoomToFit()
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 {
+            spaceHeld = false
+            panning = nil
+            NSCursor.arrow.set()
+        } else {
+            super.keyUp(with: event)
+        }
+    }
+
+    // MARK: Edit menu (standard selectors, so a text view gets them while typing)
+
+    @objc func copy(_ sender: Any?) { _ = model.session.copy(); model.refresh() }
+    @objc func cut(_ sender: Any?) { model.perform { model.session.cut() } }
+    @objc func paste(_ sender: Any?) { model.perform { model.session.paste() } }
+    @objc func delete(_ sender: Any?) { model.perform { model.session.deleteSelection() } }
+    @objc override func selectAll(_ sender: Any?) { model.perform { model.session.selectAll() } }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)):
+            return model.state.selectionCount > 0
+        case #selector(paste(_:)):
+            return model.state.canPaste
+        case #selector(selectAll(_:)):
+            return model.state.shapeCount > 0
+        default:
+            return true
+        }
+    }
+
+    // MARK: Text
+
+    private func beginText(id: String?, at p: CGPoint, inShape: Bool) {
+        guard let info = model.session.beginText(id: id, x: p.x, y: p.y, inShape: inShape) else { return }
+        let view = CanvasTextView(info: info)
+        view.delegate = self
+        view.onCommit = { [weak self] in self?.commitText() }
+        view.applyColor(model: model)
+        addSubview(view)
+        textView = view
+        textEdit = info
+        layoutTextView()
+        window?.makeFirstResponder(view)
+        model.editingText = true
+        model.refresh()
+    }
+
+    /// Ends typing (Escape, a click outside, a tool change). Empty text is removed.
+    func commitText() {
+        guard let view = textView else { return }
+        let text = view.string
+        textView = nil
+        textEdit = nil
+        view.removeFromSuperview()
+        _ = model.session.commitText(text: text)
+        model.editingText = false
+        window?.makeFirstResponder(self)
+        model.refresh()
+    }
+
+    func textDidChange(_ notification: Notification) {
+        layoutTextView()
+    }
+
+    private func moveTextViewWithCanvas() {
+        guard textView != nil else { return }
+        // The text keeps its place on the canvas; simplest is to end typing when the view moves.
+        commitText()
+    }
+
+    private func layoutTextView() {
+        guard let view = textView, let info = textEdit else { return }
+        let size = view.fittingTextSize()
+        var origin = CGPoint(x: info.x, y: info.y)
+        if info.centered {
+            origin = CGPoint(x: info.x - size.width / 2, y: info.y - size.height / 2)
+        }
+        view.frame = CGRect(origin: origin, size: size)
+    }
+}
+
+/// The native text view used to type a text on the canvas: Inter at the canvas size, no
+/// background, grows with its content. Escape or ⌘Return commits.
+final class CanvasTextView: NSTextView {
+    var onCommit: (() -> Void)?
+    private let info: TextEditInfo
+
+    init(info: TextEditInfo) {
+        self.info = info
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        super.init(frame: .zero, textContainer: container)
+        drawsBackground = false
+        isRichText = false
+        allowsUndo = true
+        isHorizontallyResizable = true
+        isVerticallyResizable = true
+        textContainerInset = .zero
+        focusRingType = .none
+        let font = NSFont(name: "Inter", size: info.fontSize) ?? .systemFont(ofSize: info.fontSize)
+        let para = NSMutableParagraphStyle()
+        para.minimumLineHeight = info.fontSize * info.lineHeight
+        para.maximumLineHeight = info.fontSize * info.lineHeight
+        para.alignment = switch info.align {
+        case .left: .left
+        case .center: .center
+        case .right: .right
+        }
+        // Centre glyphs in the taller line like parley does (half the extra leading above).
+        let extra = info.fontSize * info.lineHeight - (font.ascender - font.descender)
+        typingAttributes = [.font: font, .paragraphStyle: para, .baselineOffset: extra / 2]
+        string = info.text
+        textStorage?.setAttributes(typingAttributes, range: NSRange(location: 0, length: (string as NSString).length))
+        insertionPointColor = .controlAccentColor
+        setAccessibilityLabel("Text on canvas")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        fatalError()
+    }
+
+    func applyColor(model: CanvasModel) {
+        let color = NSColor(model.displayColor(info.color))
+        textColor = color
+        typingAttributes[.foregroundColor] = color
+    }
+
+    func fittingTextSize() -> CGSize {
+        guard let layout = layoutManager, let container = textContainer else { return .zero }
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container)
+        let line = info.fontSize * info.lineHeight
+        return CGSize(width: max(ceil(used.width) + 2, info.fontSize), height: max(ceil(used.height), line))
     }
 
     override func keyDown(with event: NSEvent) {
-        switch event.charactersIgnoringModifiers?.lowercased() {
-        case "p": model.tool = .pen
-        case "r": model.tool = .rectangle
-        case "h": model.tool = .hand
-        default: super.keyDown(with: event)
+        if event.keyCode == 53 || (event.keyCode == 36 && event.modifierFlags.contains(.command)) {
+            onCommit?()
+            return
         }
+        super.keyDown(with: event)
     }
 }

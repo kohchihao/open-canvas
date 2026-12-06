@@ -1,6 +1,7 @@
 import AppKit
 import OpenCanvasCore
 import QuartzCore
+import SwiftUI
 
 struct HUDText {
     var line1 = "starting…"
@@ -8,40 +9,127 @@ struct HUDText {
     var line3 = ""
 }
 
-/// Owns the Rust session, the HUD numbers and the scripted pan benchmark.
+/// Owns the Rust session, mirrors the editor state for SwiftUI, and runs the scripted benchmarks.
 @Observable
 final class CanvasModel {
-    let session = CanvasSession()
-    var hud = HUDText()
-    var tool: Tool = .pen {
-        didSet { session.setTool(tool: tool) }
+    let session: CanvasSession
+    var state: EditorState
+    var title: CanvasTitle
+    var zoom = 1.0
+    var dark = false
+    var showInspector = true
+    var showGrid = true {
+        didSet { session.setShowGrid(on: showGrid) }
     }
+    var showHUD = false
+    var hud = HUDText()
     var adapter = "?"
+    /// Set when the library could not be opened and a temporary one is in use.
+    var storeWarning: String?
+    /// True while a text view is open on the canvas: single-key tool shortcuts are off.
+    var editingText = false
+    /// The canvas view, for text editing and the responder chain.
+    weak var canvasView: CanvasNSView?
 
     // Rolling HUD window.
     private var windowStart = CACurrentMediaTime()
     private var windowFrames = 0
     private var windowCPU = 0.0
     private var lastNote = ""
+    private var lastRender = 0.0
+    /// Draw on pointer input instead of waiting for the display link (pen benchmark compares both).
+    var immediateRender = true
+    private var refreshInterval = 1.0 / 60
 
     // Benchmark state.
     private var bench: Benchmark?
 
     init() {
-        session.setTool(tool: tool)
+        if CommandLine.arguments.contains("--bench") {
+            // Benchmarks never touch the real library.
+            setenv("OPENCANVAS_STORE", NSTemporaryDirectory() + "opencanvas-bench-\(getpid()).sqlite", 1)
+        }
+        var warning: String?
+        let session: CanvasSession
+        do {
+            session = try CanvasSession.open()
+        } catch {
+            warning = "Your library could not be opened (\(error)). Changes go to a temporary library."
+            setenv("OPENCANVAS_STORE", NSTemporaryDirectory() + "opencanvas-fallback.sqlite", 1)
+            session = try! CanvasSession.open()
+        }
+        self.session = session
+        self.storeWarning = warning
+        self.state = session.state()
+        self.title = session.title()
+        self.zoom = session.zoom()
     }
 
-    // MARK: Commands
+    // MARK: Editor state
+
+    /// Re-reads the editor state when Rust says it changed (cheap to call every frame).
+    func refresh() {
+        let v = session.stateVersion()
+        if v != state.version {
+            state = session.state()
+        }
+        let z = session.zoom()
+        if abs(z - zoom) > 1e-9 { zoom = z }
+    }
+
+    func perform(_ action: () -> Void) {
+        action()
+        refresh()
+    }
+
+    var tool: Tool {
+        get { state.tool }
+        set {
+            canvasView?.commitText()
+            perform { session.setTool(tool: newValue) }
+        }
+    }
+
+    func undo() {
+        if editingText {
+            NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+            return
+        }
+        perform { _ = session.undo() }
+    }
+
+    func redo() {
+        if editingText {
+            NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+            return
+        }
+        perform { _ = session.redo() }
+    }
+
+    func displayColor(_ hex: String) -> Color {
+        Color(hex: OpenCanvasCore.displayColor(hex: hex, dark: dark))
+    }
+
+    // MARK: Zoom
+
+    func zoomIn() { perform { session.zoomBy(factor: 1.25) } }
+    func zoomOut() { perform { session.zoomBy(factor: 0.8) } }
+    func zoomReset() { perform { session.zoomReset() } }
+    func zoomToFit() { perform { session.zoomToFit() } }
+
+    // MARK: Debug commands
 
     func insertRandom(_ count: UInt32) {
-        let ms = session.insertRandomRects(count: count)
+        let ms = session.insertRandomRects(count: count, look: .clean)
         session.zoomToFit()
-        note(String(format: "inserted %d rects in %.0f ms", count, ms))
+        refresh()
+        note(String(format: "inserted %d rectangles in %.0f ms", count, ms))
     }
 
     func clear() {
         session.clear()
         session.resetStats()
+        refresh()
         note("cleared")
     }
 
@@ -91,24 +179,38 @@ final class CanvasModel {
     // MARK: Frame loop (called by the view's display link)
 
     func tick(_ link: CADisplayLink, viewSize: CGSize) {
+        refreshInterval = max(link.targetTimestamp - link.timestamp, 1.0 / 240)
         if var b = bench {
             let done = b.step(session: session, link: link, viewSize: viewSize)
             bench = done ? nil : b
             if done { finish(b) }
         }
-        guard session.needsRender() else {
-            updateHUD()
-            return
+        refresh()
+        // Skip when input already drew this frame (see `inputArrived`).
+        if session.needsRender(), CACurrentMediaTime() - lastRender > refreshInterval * 0.5 {
+            render(target: link.targetTimestamp, timestamp: link.timestamp)
         }
-        let report = session.render(now: CACurrentMediaTime(), targetTimestamp: link.targetTimestamp)
+        updateHUD()
+    }
+
+    /// Draws right away after pointer input instead of waiting for the next display-link tick,
+    /// at most about once per refresh, so a stroke shows up one frame sooner.
+    func inputArrived() {
+        let now = CACurrentMediaTime()
+        guard immediateRender, now - lastRender > refreshInterval * 0.75 else { return }
+        render(target: now + refreshInterval, timestamp: now)
+    }
+
+    private func render(target: Double, timestamp: Double) {
+        let report = session.render(now: CACurrentMediaTime(), targetTimestamp: target)
         if report.rendered {
+            lastRender = CACurrentMediaTime()
             windowFrames += 1
             windowCPU += report.cpuMs
-            bench?.recordFrame(report: report, timestamp: link.timestamp)
+            bench?.recordFrame(report: report, timestamp: timestamp)
         } else if let error = report.error, error != "occluded" {
             print("[render] \(error)")
         }
-        updateHUD()
     }
 
     private func updateHUD() {
@@ -118,8 +220,9 @@ final class CanvasModel {
         let fps = Double(windowFrames) / elapsed
         let cpu = windowFrames > 0 ? windowCPU / Double(windowFrames) : 0
         let s = session.stats()
+        guard showHUD || bench != nil else { return }
         hud.line1 = String(
-            format: "%@  ·  %llu elements  ·  zoom %.0f%%", adapter, session.elementCount(), session.zoom() * 100)
+            format: "%@  ·  %llu shapes  ·  zoom %.0f%%", adapter, session.elementCount(), session.zoom() * 100)
         hud.line2 = String(
             format: "%.0f fps  ·  render cpu %.2f ms  ·  pen latency (input→display) avg %.1f / p95 %.1f ms",
             fps, cpu, s.latencyDisplayAvgMs, s.latencyDisplayP95Ms)
@@ -160,10 +263,12 @@ final class CanvasModel {
                             (CACurrentMediaTime() - ProcessInfo.processInfo.systemUptime) * 1000)]
         let previousTool = tool
         tool = .pen
-        for background: UInt32 in [0, 10_000] {
+        let immediate = immediateRender
+        for (background, drawOnInput) in [(UInt32(0), false), (0, true), (10_000, false), (10_000, true)] {
+            immediateRender = drawOnInput
             session.clear()
             if background > 0 {
-                _ = session.insertRandomRects(count: background)
+                _ = session.insertRandomRects(count: background, look: .clean)
                 session.zoomToFit()
             }
             try? await Task.sleep(for: .milliseconds(300))
@@ -191,10 +296,11 @@ final class CanvasModel {
             }
             let s = session.stats()
             lines.append(String(
-                format: "  background %5d rects: input→submit avg %5.1f p95 %5.1f ms   input→display (display-link target) avg %5.1f p95 %5.1f ms   (%llu frames)",
-                background, s.latencySubmitAvgMs, s.latencySubmitP95Ms, s.latencyDisplayAvgMs, s.latencyDisplayP95Ms, s.latencySamples))
+                format: "  %@ background %5d rects: input→submit avg %5.1f p95 %5.1f ms   input→display (display-link target) avg %5.1f p95 %5.1f ms   (%llu frames)",
+                drawOnInput ? "draw on input  " : "display link   ", background, s.latencySubmitAvgMs, s.latencySubmitP95Ms, s.latencyDisplayAvgMs, s.latencyDisplayP95Ms, s.latencySamples))
         }
         tool = previousTool
+        immediateRender = immediate
         return lines.joined(separator: "\n") + "\n"
     }
 }
@@ -247,7 +353,7 @@ struct Benchmark {
             // Set up the phase.
             if index == 0 || phases[index - 1].count != phase.count {
                 session.clear()
-                _ = session.insertRandomRects(count: phase.count)
+                _ = session.insertRandomRects(count: phase.count, look: .clean)
             }
             session.zoomToFit()
             if !phase.fit {

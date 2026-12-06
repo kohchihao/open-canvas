@@ -5,76 +5,97 @@ import SwiftUI
 @main
 struct OpenCanvasApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
-    @State private var model = CanvasModel()
 
     var body: some Scene {
+        let model = appDelegate.model
         Window("OpenCanvas", id: "main") {
-            ContentView(model: model)
+            EditorView(model: model)
+                .frame(minWidth: 720, minHeight: 480)
         }
         .defaultSize(width: 1280, height: 800)
-        .commands {
-            CommandMenu("Debug") {
-                Button("Insert 1,000 Rough Rectangles") { model.insertRandom(1_000) }
-                    .keyboardShortcut("b", modifiers: [.command, .shift])
-                Button("Insert 10,000 Rough Rectangles") { model.insertRandom(10_000) }
-                    .keyboardShortcut("b", modifiers: [.command, .shift, .option])
-                Button("Clear Canvas") { model.clear() }
-                    .keyboardShortcut("k", modifiers: [.command, .shift])
-                Divider()
-                Button("Run Pan Benchmark (1k + 10k)") { model.runBenchmark(output: nil, quitWhenDone: false) }
-                    .keyboardShortcut("p", modifiers: [.command, .shift])
-                Button("Log Frame Stats") { model.logStats() }
-                    .keyboardShortcut("l", modifiers: [.command, .shift])
-                Button("Export PNG to /tmp/opencanvas-export.png") { model.exportPNG() }
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
-            }
-            CommandGroup(after: .toolbar) {
-                Button("Zoom to Fit") { model.session.zoomToFit() }
-                    .keyboardShortcut("1", modifiers: [.shift])
-            }
-        }
+        .commands { EditorCommands(model: model) }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = CanvasModel()
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // `--appearance light|dark` forces one look (snapshots); otherwise the system decides.
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--appearance"), args.count > i + 1 {
+            NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-}
 
-struct ContentView: View {
-    let model: CanvasModel
-
-    var body: some View {
-        CanvasRepresentable(model: model)
-            .ignoresSafeArea()
-            .overlay(alignment: .bottomLeading) { HUD(model: model).padding(12) }
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("Tool", selection: Binding(get: { model.tool }, set: { model.tool = $0 })) {
-                        Label("Pen", systemImage: "pencil.tip").tag(Tool.pen)
-                        Label("Rectangle", systemImage: "rectangle").tag(Tool.rectangle)
-                        Label("Hand", systemImage: "hand.raised").tag(Tool.hand)
-                    }
-                    .pickerStyle(.segmented)
-                    .help("Pen (P), Rectangle (R), Hand (H)")
-                }
-            }
-            .task { model.startIfBenchmarkRequested() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.canvasView?.commitText()
+        model.session.shutdown()
     }
 }
 
-struct HUD: View {
+struct EditorCommands: Commands {
     let model: CanvasModel
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(model.hud.line1)
-            Text(model.hud.line2)
-            Text(model.hud.line3)
+    var body: some Commands {
+        CommandGroup(replacing: .undoRedo) {
+            Button(model.editingText ? "Undo" : model.state.undoLabel.map { "Undo \($0)" } ?? "Undo") { model.undo() }
+                .keyboardShortcut("z")
+                .disabled(!model.editingText && model.state.undoLabel == nil)
+            Button(model.editingText ? "Redo" : model.state.redoLabel.map { "Redo \($0)" } ?? "Redo") { model.redo() }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!model.editingText && model.state.redoLabel == nil)
         }
-        .font(.system(size: 11, design: .monospaced))
-        .foregroundStyle(.secondary)
-        .padding(8)
-        .glassEffect(in: .rect(cornerRadius: 10))
-        .allowsHitTesting(false)
+        CommandGroup(after: .pasteboard) {
+            Button("Duplicate") { model.perform { model.session.duplicate() } }
+                .keyboardShortcut("d")
+                .disabled(model.editingText || model.state.selectionCount == 0)
+        }
+        CommandMenu("Tools") {
+            ForEach(Array(Tool.groups.enumerated()), id: \.offset) { i, group in
+                if i > 0 { Divider() }
+                ForEach(group, id: \.self) { tool in
+                    Toggle(tool.name, isOn: Binding(get: { model.tool == tool }, set: { _ in model.tool = tool }))
+                        .keyboardShortcut(KeyEquivalent(tool.key), modifiers: [])
+                        // Letters type into the text view while a text is being edited.
+                        .disabled(model.editingText)
+                }
+            }
+        }
+        CommandGroup(before: .toolbar) {
+            Button("Zoom In") { model.zoomIn() }
+                .keyboardShortcut("+")
+            Button("Zoom Out") { model.zoomOut() }
+                .keyboardShortcut("-")
+            Button("Zoom to 100%") { model.zoomReset() }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+            Button("Zoom to Fit") { model.zoomToFit() }
+                .keyboardShortcut("0")
+            Divider()
+            Toggle("Show Grid", isOn: Binding(get: { model.showGrid }, set: { model.showGrid = $0 }))
+                .keyboardShortcut("'")
+            Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
+                .keyboardShortcut("i", modifiers: [.command, .control])
+            Divider()
+        }
+        CommandMenu("Debug") {
+            Button("Insert 1,000 Test Rectangles") { model.insertRandom(1_000) }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+            Button("Insert 10,000 Test Rectangles") { model.insertRandom(10_000) }
+                .keyboardShortcut("b", modifiers: [.command, .shift, .option])
+            Button("Clear Canvas") { model.clear() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+            Divider()
+            Toggle("Show Performance HUD", isOn: Binding(get: { model.showHUD }, set: { model.showHUD = $0 }))
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button("Run Pan Benchmark (1k + 10k)") { model.runBenchmark(output: nil, quitWhenDone: false) }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Log Frame Stats") { model.logStats() }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+            Button("Export PNG to /tmp/opencanvas-export.png") { model.exportPNG() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+        }
     }
 }
