@@ -2,6 +2,7 @@ import AppKit
 import OpenCanvasCore
 import QuartzCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HUDText {
     var line1 = "starting…"
@@ -30,6 +31,9 @@ final class CanvasModel {
     var editingText = false
     /// The canvas view, for text editing and the responder chain.
     weak var canvasView: CanvasNSView?
+    /// The tool capsule's frame in window content coordinates (top left origin); the self-test
+    /// clicks through the window to check the toolbar row takes clicks.
+    @ObservationIgnored var toolCapsuleFrame: CGRect = .zero
 
     // Rolling HUD window.
     private var windowStart = CACurrentMediaTime()
@@ -139,6 +143,24 @@ final class CanvasModel {
             note("exported /tmp/opencanvas-export.png (\(info))")
         } catch {
             note("export failed: \(error)")
+        }
+    }
+
+    /// File › Export as PNG…: a save panel, then a 2x PNG of the whole canvas.
+    func exportPNGWithPanel() {
+        canvasView?.commitText()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "\(title.canvas).png"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            _ = try session.exportPng(path: url.path, scale: 2)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "The canvas couldn’t be exported."
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
         }
     }
 

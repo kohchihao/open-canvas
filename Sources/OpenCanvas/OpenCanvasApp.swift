@@ -10,7 +10,8 @@ struct OpenCanvasApp: App {
         let model = appDelegate.model
         Window("OpenCanvas", id: "main") {
             EditorView(model: model)
-                .frame(minWidth: 720, minHeight: 480)
+                // Title, tools and export in the canvas column, plus the inspector.
+                .frame(minWidth: 860, minHeight: 560)
         }
         .defaultSize(width: 1280, height: 800)
         .commands { EditorCommands(model: model) }
@@ -48,13 +49,19 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!model.editingText && model.state.redoLabel == nil)
         }
+        CommandGroup(replacing: .importExport) {
+            Button("Export as PNG…") { model.exportPNGWithPanel() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+            Button("Export as SVG…") {}.disabled(true)
+            Button("Export as Excalidraw File…") {}.disabled(true)
+        }
         CommandGroup(after: .pasteboard) {
             Button("Duplicate") { model.perform { model.session.duplicate() } }
                 .keyboardShortcut("d")
                 .disabled(model.editingText || model.state.selectionCount == 0)
         }
         CommandMenu("Tools") {
-            ForEach(Array(Tool.groups.enumerated()), id: \.offset) { i, group in
+            ForEach(Array(Tool.menuGroups.enumerated()), id: \.offset) { i, group in
                 if i > 0 { Divider() }
                 ForEach(group, id: \.self) { tool in
                     Toggle(tool.name, isOn: Binding(get: { model.tool == tool }, set: { _ in model.tool = tool }))
@@ -95,7 +102,6 @@ struct EditorCommands: Commands {
             Button("Log Frame Stats") { model.logStats() }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
             Button("Export PNG to /tmp/opencanvas-export.png") { model.exportPNG() }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
         }
     }
 }
