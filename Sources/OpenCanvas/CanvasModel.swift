@@ -19,6 +19,9 @@ final class CanvasModel {
     var zoom = 1.0
     var dark = false
     var showInspector = true
+    /// The window is in full screen: no traffic lights, and no window toolbar (macOS would draw
+    /// its full-screen toolbar as an opaque strip over the toolbar row).
+    var fullScreen = false
     var showGrid = true {
         didSet { session.setShowGrid(on: showGrid) }
     }

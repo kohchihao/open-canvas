@@ -8,6 +8,36 @@ import OpenCanvasCore
 extension CanvasModel {
     func startSelfTestIfRequested() {
         let args = CommandLine.arguments
+        if args.contains("--fullscreen") || args.contains("--fullscreen-cycle") {
+            // For full-screen snapshots: enter full screen after launch (and leave it again).
+            Task {
+                await pause(600)
+                canvasView?.window?.toggleFullScreen(nil)
+                if args.contains("--fullscreen-cycle") {
+                    await pause(2500)
+                    canvasView?.window?.toggleFullScreen(nil)
+                }
+            }
+        }
+        if let i = args.firstIndex(of: "--quit-after"), args.count > i + 1, let seconds = Double(args[i + 1]) {
+            // Quits normally (state restoration included) after `seconds`.
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                NSApp.terminate(nil)
+            }
+        }
+        if let i = args.firstIndex(of: "--size"), args.count > i + 1 {
+            // `--size WxH`: resize the window (points) after launch, for layout snapshots.
+            let wh = args[i + 1].split(separator: "x").compactMap { Double($0) }
+            if wh.count == 2 {
+                Task {
+                    await pause(400)
+                    if let w = canvasView?.window {
+                        w.setContentSize(CGSize(width: wh[0], height: wh[1]))
+                    }
+                }
+            }
+        }
         if let i = args.firstIndex(of: "--selftest"), args.count > i + 1 {
             let dir = args[i + 1]
             Task { await runSelfTest(dir: dir) }

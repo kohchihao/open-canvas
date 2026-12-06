@@ -61,6 +61,15 @@ struct EditorView: View {
             }
             .sharedBackgroundVisibility(.hidden)
         }
+        // In full screen macOS moves the toolbar into its own window and draws it as an opaque
+        // strip over our row; without a toolbar the title bar just slides down with the menu bar.
+        .toolbar(model.fullScreen ? .hidden : .visible, for: .windowToolbar)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { n in
+            if (n.object as? NSWindow) === model.canvasView?.window { model.fullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { n in
+            if (n.object as? NSWindow) === model.canvasView?.window { model.fullScreen = false }
+        }
         .task {
             model.startIfBenchmarkRequested()
             model.startSelfTestIfRequested()
@@ -102,8 +111,10 @@ struct ToolbarRow: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            // No sidebar in M1: the row starts after the traffic lights.
-            Color.clear.frame(width: Space.trafficLights)
+            // No sidebar in M1: the row starts after the traffic lights (none in full screen).
+            if !model.fullScreen {
+                Color.clear.frame(width: Space.trafficLights)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.title.canvas)
                     .font(Fonts.title)
