@@ -11,6 +11,15 @@ extension CanvasModel {
         if let i = args.firstIndex(of: "--selftest"), args.count > i + 1 {
             let dir = args[i + 1]
             Task { await runSelfTest(dir: dir) }
+        } else if let i = args.firstIndex(of: "--click"), args.count > i + 1 {
+            // `--click x,y` (view points): a click with Select after launch, for snapshots.
+            let xy = args[i + 1].split(separator: ",").compactMap { Double($0) }
+            if xy.count == 2 {
+                Task {
+                    await pause(800)
+                    await click(CGPoint(x: xy[0], y: xy[1]))
+                }
+            }
         } else if let i = args.firstIndex(of: "--selftest-verify"), args.count > i + 1 {
             let dir = args[i + 1]
             Task { await verifySelfTest(dir: dir) }
@@ -84,6 +93,16 @@ extension CanvasModel {
         session.setDark(dark: self.dark)
     }
 
+    /// True when a click at `p` (content coordinates, top left origin) lands in the SwiftUI
+    /// content, not in the title bar or toolbar views above it.
+    private func reachesContent(_ p: CGPoint) -> Bool {
+        guard let window = canvasView?.window, let content = window.contentView, let frameView = content.superview
+        else { return false }
+        let inWindow = CGPoint(x: p.x, y: content.bounds.height - p.y)
+        guard let hit = frameView.hitTest(frameView.convert(inWindow, from: nil)) else { return false }
+        return hit === content || hit.isDescendant(of: content)
+    }
+
     func runSelfTest(dir: String) async {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         await pause(800)
@@ -92,6 +111,19 @@ extension CanvasModel {
             log.append("\(ok ? "PASS" : "FAIL")  \(what)")
         }
         let start = session.elementCount()
+
+        // The toolbar row sits in the window's title area: a click there must reach the tools.
+        let f = toolCapsuleFrame
+        check(f.width > 0 && reachesContent(CGPoint(x: f.minX + 4 + 32 * 2.5, y: f.midY)),
+              "clicks on the tool capsule in the title area reach it (not the title bar)")
+        let w = canvasView?.bounds.width ?? 0
+        check(reachesContent(CGPoint(x: w - Space.panelWidth - Space.panelInset - Space.xl - 20, y: 26))
+              && reachesContent(CGPoint(x: w - Space.panelInset - Space.s - 14, y: Space.panelInset + 22)),
+              "clicks on Export and on Hide Inspector reach them")
+        if let close = canvasView?.window?.standardWindowButton(.closeButton), let sup = close.superview {
+            let r = sup.convert(close.frame, to: nil)
+            note("selftest: close button centre y from top = \((canvasView?.window?.contentView?.bounds.height ?? 0) - r.midY)")
+        }
 
         tool = .rectangle
         await drag(line(CGPoint(x: 160, y: 200), CGPoint(x: 360, y: 320)))
@@ -124,9 +156,6 @@ extension CanvasModel {
         await type("Notes for later")
         await click(CGPoint(x: 800, y: 650))
         check(session.elementCount() == start + 8, "double-click adds a text, a click outside commits it")
-        await click(CGPoint(x: 610, y: 260), clicks: 2)
-        await type("Server")
-        await key(53, "\u{1b}")
 
         // Style the rectangle: click its edge, hachure fill in sand, indigo stroke.
         await click(CGPoint(x: 160, y: 230))
@@ -141,6 +170,10 @@ extension CanvasModel {
         perform { session.setFillColor(hex: "#d4ecdd") }
         await drag(line(CGPoint(x: 673.6, y: 217.6), CGPoint(x: 713.6, y: 217.6)))
         check(state.undoLabel == "Move", "dragging a shape moves it (undo label \(state.undoLabel ?? "-"))")
+        // Double-click inside the moved ellipse: the label is centred on it.
+        await click(CGPoint(x: 650, y: 260), clicks: 2)
+        await type("Server")
+        await key(53, "\u{1b}")
         // Dashed diamond.
         await click(CGPoint(x: 430, y: 420))
         perform { session.setDash(dash: .dashed) }

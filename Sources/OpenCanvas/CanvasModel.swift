@@ -42,7 +42,9 @@ final class CanvasModel {
     private var lastNote = ""
     private var lastRender = 0.0
     /// Draw on pointer input instead of waiting for the display link (pen benchmark compares both).
-    var immediateRender = true
+    /// Off: measured on 6 Dec it added ~3.5 ms input→display (it competes with the display-link
+    /// frame for a drawable), see docs/RESULTS.md.
+    var immediateRender = false
     private var refreshInterval = 1.0 / 60
 
     // Benchmark state.

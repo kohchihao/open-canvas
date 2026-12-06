@@ -38,3 +38,22 @@ After: `docs/snapshots/after-light.png`, `after-dark.png`.
 
 Dark fill values picked: Tint #2e3150 (mockup), Sand #5a4c1c (mockup sticky note), Mint #1f4a35,
 Rose #562a43. Ink maps to #e4e4ea (mockup).
+
+## Result (after the fixes)
+
+Every row above is fixed; see `after-light.png` / `after-dark.png` (rectangle selected, as in the
+mockup). The self-test also checks that clicks on the tool capsule, Export and Hide Inspector reach
+them even though they sit in the window's title area, and that the drawing survives quit + reopen.
+
+Not matched exactly, and why:
+
+- **Blur**: SwiftUI's `.ultraThinMaterial` under the spec's rgba tint, not a CSS blur radius of 20 / 24.
+- **Traffic lights**: the system places them (x 20–72, centred at y 26 in the 52 pt row), so the
+  title starts at x 88 rather than the mockup's focus-mode 84.
+- **Icons**: tool icons are the mockup's paths; Export uses the mockup's path with its rounded
+  corners as curves; Hide/Show Inspector is the SF Symbol `sidebar.right`.
+- **Selection frame**: 4 pt outside the shape (mockup about 6), so handles stay close to small shapes.
+- **Top 52 pt of the canvas column** drags the window (as a title bar does) instead of drawing.
+- **Canvas text** is the bundled Inter (agreed for M1), not SF Pro as in the mockup.
+- **Sketchy round corners** come from roughr's path mode; they look a little looser than Excalidraw's.
+- The Claude Code activity card and the sidebar are M3 / M2; their space is left free.

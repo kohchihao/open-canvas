@@ -123,19 +123,30 @@ default look; the renderer culls with the R-tree and draws only what is visible 
 Geometry + encode for 10k shapes from cold: 5 ms clean, 24 ms sketchy (M0: 74 ms). Re-encoding from
 the per-shape cache (keyed by element version; moves and rotations reuse it): 1.5–1.9 ms.
 
-## In the app (window 1280×800 pt at 1x, 75 Hz)
+## In the app (window 1280×800 pt at 1x, 75 Hz), full run with the window in front (6 Dec)
 
-| scene | view | render() CPU avg / p95 | CPU+GPU avg / p95 | late frames |
+| scene | view | render() CPU avg / p95 | CPU+GPU avg / p95 (M0) | late frames |
 |---|---|---|---|---|
-| 1k | fit | 3.1 / 3.5 ms | 8.2 / 10.1 ms (M0 5.8) | 0 / 240 |
-| 1k | 100% | 2.7 / 3.4 ms | 4.2 / 5.2 ms (M0 5.2) | 0 / 240 |
-| 10k | fit | 3.9 / 5.2 ms | — | 0 / 77 |
+| 1k | fit | 3.4 / 4.6 ms | 8.8 / 9.8 ms (5.8) | 1 / 239 |
+| 1k | 100% | 2.9 / 3.2 ms | 4.2 / 4.6 ms (5.2) | 0 / 240 |
+| 10k | fit | 3.6 / 4.9 ms | 10.5 / 12.3 ms (11.7) | 3 / 237 |
+| 10k | 100% | 3.0 / 3.4 ms | 4.3 / 4.7 ms (10.5) | 0 / 240 |
 
-- 1k at fit is now drawn directly (culled) each frame instead of from the cached world scene: more GPU
-  work when everything is visible, still well inside the 13.3 ms budget. 100 % got cheaper.
-- The rest of the run (10k 100 %, and the pen-latency pass) recorded no frames: the window was covered
-  part way through, and wgpu skips frames while it is occluded. Re-run with the window visible:
-  `open -W -n ~/Applications/OpenCanvas.app --args --bench /tmp/bench.txt`.
-- The live shape and pen stroke now draw as soon as input arrives (when ≥ 0.75 of a frame has passed
-  since the last render) instead of waiting for the display link. The latency gain is not measured yet
-  for the reason above.
+- 1k at fit is drawn directly (culled) each frame instead of from the cached world scene: more GPU
+  work when everything is visible, still inside the 13.3 ms budget. 100 % is much cheaper at 10k
+  (only visible shapes are encoded).
+- The few late frames at fit came while the app was starting the run; not seen at 100 %.
+
+## Pen latency, M1 (same synthetic-event method as M0)
+
+| background | mode | input → submit avg / p95 | input → display-link target avg / p95 |
+|---|---|---|---|
+| empty | display link | 10.8 / 13.5 ms | 20.4 / 23.1 ms |
+| empty | draw on input | 14.3 / 17.7 ms | 24.6 / 28.0 ms |
+| 10k rects | display link | 11.3 / 15.6 ms | 20.7 / 23.7 ms |
+| 10k rects | draw on input | 14.7 / 22.0 ms | 24.5 / 28.6 ms |
+
+Drawing as soon as input arrives was **slower** by ~3.5–4 ms: the extra frame competes with the
+display-link frame for a drawable and pushes the next present out. It is now off by default (the
+benchmark still compares both). Next knobs to try: `presentsWithTransaction`, a frame latency of 1,
+or rendering only the live stroke layer on input.
