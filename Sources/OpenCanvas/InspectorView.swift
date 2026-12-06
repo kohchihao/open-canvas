@@ -1,3 +1,4 @@
+import AppKit
 import OpenCanvasCore
 import SwiftUI
 
@@ -6,162 +7,208 @@ import SwiftUI
 struct InspectorView: View {
     @Bindable var model: CanvasModel
     @State private var opacity: Double = 100
+    @Environment(\.colorScheme) private var scheme
 
     private var st: EditorState { model.state }
-
-    private var heading: String {
-        switch st.selectionCount {
-        case 0: "New Shapes"
-        case 1: "Selection"
-        default: "\(st.selectionCount) Shapes"
-        }
-    }
+    private var accentHex: String { model.title.spaceColor }
+    private var accent: Color { Color(hex: accentHex) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.l) {
-                Text(heading)
-                    .font(.headline)
-                    .padding(.bottom, -Space.xs)
-
-                section("Stroke") {
-                    SwatchRow(colors: Swatches.strokes, selected: st.stroke, model: model) { hex in
-                        if let hex { model.perform { model.session.setStrokeColor(hex: hex) } }
-                    }
+        let p = Palette.of(scheme)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer()
+                Button {
+                    model.showInspector = false
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 15))
+                        .foregroundStyle(p.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-
-                if st.hasFill {
-                    section("Background") {
-                        SwatchRow(colors: Swatches.fills, selected: st.fillStyle == .none ? nil : st.fill, model: model,
-                                  none: st.fillStyle == .none) { hex in
-                            model.perform {
-                                if let hex { model.session.setFillColor(hex: hex) } else { model.session.setFillStyle(fill: .none) }
-                            }
-                        }
-                    }
-                    section("Fill") {
-                        TileRow(items: [(Fill.hachure, "Hachure"), (.crossHatch, "Cross-Hatch"), (.solid, "Solid")],
-                                selected: st.fillStyle) { fill in
-                            model.perform { model.session.setFillStyle(fill: fill) }
-                        } tile: { fill in
-                            FillGlyph(fill: fill)
-                        }
-                    }
-                }
-
-                section("Stroke Width") {
-                    TileRow(items: [(1.0, "Thin"), (2.0, "Regular"), (4.0, "Bold")], selected: st.strokeWidth) { w in
-                        model.perform { model.session.setStrokeWidth(width: w) }
-                    } tile: { w in
-                        Capsule().frame(width: 18, height: w + 0.5)
-                    }
-                }
-
-                section("Stroke Style") {
-                    TileRow(items: [(Dash.solid, "Solid"), (.dashed, "Dashed"), (.dotted, "Dotted")], selected: st.dash) { d in
-                        model.perform { model.session.setDash(dash: d) }
-                    } tile: { d in
-                        DashGlyph(dash: d)
-                    }
-                }
-
-                section("Look") {
-                    TileRow(items: [(ShapeLook.clean, "Clean"), (.sketchy, "Sketchy")], selected: st.look) { l in
-                        model.perform { model.session.setLook(look: l) }
-                    } tile: { l in
-                        LookGlyph(look: l)
-                    }
-                }
-
-                if st.hasText {
-                    section("Text Size") {
-                        let sizes = fontSizes()
-                        let names = ["S", "M", "L", "XL"]
-                        let full = ["Small", "Medium", "Large", "Extra Large"]
-                        TileRow(items: sizes.enumerated().map { ($0.element, full[$0.offset]) }, selected: st.fontSize) { size in
-                            model.perform { model.session.setFontSize(size: size) }
-                        } tile: { size in
-                            Text(names[sizes.firstIndex(of: size) ?? 0]).font(.system(size: 12, weight: .medium))
-                        }
-                    }
-                }
-
-                section("Opacity") {
-                    HStack(spacing: Space.s) {
-                        Slider(value: $opacity, in: 0...100) { editing in
-                            if editing {
-                                model.session.beginContinuous()
-                            } else {
-                                model.perform { model.session.endContinuous() }
-                            }
-                        }
-                        .onChange(of: opacity) { _, v in
-                            if abs(v - st.opacity * 100) > 0.5 {
-                                model.perform { model.session.setOpacity(opacity: v / 100) }
-                            }
-                        }
-                        .accessibilityLabel("Opacity")
-                        Text("\(Int(opacity.rounded()))%")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                }
+                .buttonStyle(.plain)
+                .help("Hide the inspector (⌃⌘I)")
+                .accessibilityLabel("Hide Inspector")
             }
-            .padding(Space.l)
+            .frame(height: 44)
+            .padding(.trailing, Space.s)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(st.title)
+                        .font(Fonts.title)
+                        .foregroundStyle(p.text)
+                        .lineLimit(1)
+                        .padding(.top, Space.xs)
+                        .padding(.bottom, Space.m)
+                    VStack(alignment: .leading, spacing: Space.xl) {
+                        sections(p)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Space.l)
+                // Room for the agent activity card (M3).
+                .padding(.bottom, Space.xl)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.automatic)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .glassEffect(.regular, in: .rect(cornerRadius: Space.panelRadius))
+        .padding(.bottom, Space.s)
+        .floating(RoundedRectangle(cornerRadius: Space.panelRadius, style: .continuous), p, panel: true)
         .onAppear { opacity = st.opacity * 100 }
         .onChange(of: st.opacity) { _, v in
             if abs(v * 100 - opacity) > 0.5 { opacity = v * 100 }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Inspector")
     }
 
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    @ViewBuilder
+    private func sections(_ p: Palette) -> some View {
+        section("Stroke", p) {
+            let presets = [Swatches.ink, accentHex.lowercased()] + Swatches.strokes.map(\.0)
+            HStack(spacing: Space.s) {
+                swatch("Ink", Swatches.ink, p)
+                swatch("Accent", accentHex.lowercased(), p)
+                ForEach(Swatches.strokes, id: \.0) { hex, name in swatch(name, hex, p) }
+                OtherColourSwatch(selected: !presets.contains(st.stroke.lowercased()), accent: accent, palette: p,
+                                  current: st.stroke) { hex in
+                    model.perform { model.session.setStrokeColor(hex: hex) }
+                } begin: {
+                    model.session.beginContinuous()
+                } end: {
+                    model.perform { model.session.endContinuous() }
+                }
+            }
+        }
+
+        if st.hasText {
+            section("Text size", p) {
+                let sizes = fontSizes()
+                let names = ["S", "M", "L", "XL"]
+                let full = ["Small", "Medium", "Large", "Extra Large"]
+                Segmented(options: sizes.enumerated().map { ($0.element, names[$0.offset], full[$0.offset]) },
+                          selected: st.fontSize, palette: p) { size in
+                    model.perform { model.session.setFontSize(size: size) }
+                }
+            }
+        }
+
+        if st.hasFill {
+            section("Fill", p) {
+                HStack(spacing: Space.s) {
+                    SwatchButton(label: "None", selected: st.fillStyle == .none, accent: accent, palette: p) {
+                        Circle().strokeBorder(p.secondary, lineWidth: 1.5)
+                    } action: {
+                        model.perform { model.session.setFillStyle(fill: .none) }
+                    }
+                    ForEach(Swatches.fills, id: \.0) { hex, name in
+                        SwatchButton(label: name, selected: st.fillStyle != .none && st.fill.lowercased() == hex,
+                                     accent: accent, palette: p) {
+                            Circle().fill(model.displayColor(hex))
+                        } action: {
+                            model.perform { model.session.setFillColor(hex: hex) }
+                        }
+                    }
+                }
+            }
+            if st.look == .sketchy && st.fillStyle != .none {
+                section("Fill style", p) {
+                    Segmented(options: [(Fill.hachure, "Hachure", "Hachure"), (.crossHatch, "Cross-hatch", "Cross-hatch"),
+                                        (.solid, "Solid", "Solid")],
+                              selected: st.fillStyle, palette: p) { fill in
+                        model.perform { model.session.setFillStyle(fill: fill) }
+                    }
+                }
+            }
+        }
+
+        section("Stroke width", p) {
+            Segmented(options: [(1.0, "Thin", "Thin"), (2.0, "Regular", "Regular"), (4.0, "Bold", "Bold")],
+                      selected: st.strokeWidth, palette: p) { w in
+                model.perform { model.session.setStrokeWidth(width: w) }
+            }
+        }
+        section("Stroke style", p) {
+            Segmented(options: [(Dash.solid, "Solid", "Solid"), (.dashed, "Dashed", "Dashed"), (.dotted, "Dotted", "Dotted")],
+                      selected: st.dash, palette: p) { d in
+                model.perform { model.session.setDash(dash: d) }
+            }
+        }
+        section("Look", p) {
+            Segmented(options: [(ShapeLook.clean, "Clean", "Clean"), (.sketchy, "Sketchy", "Sketchy")],
+                      selected: st.look, palette: p) { l in
+                model.perform { model.session.setLook(look: l) }
+            }
+        }
+        if st.hasCorners {
+            section("Corners", p) {
+                Segmented(options: [(CornerStyle.sharp, "Sharp", "Sharp"), (.round, "Round", "Round")],
+                          selected: st.corners, palette: p) { c in
+                    model.perform { model.session.setCorners(corners: c) }
+                }
+            }
+        }
+
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("Opacity").font(Fonts.bodyBold).foregroundStyle(p.text)
+                Spacer()
+                Text("\(Int(opacity.rounded()))%")
+                    .font(Fonts.body.monospacedDigit())
+                    .foregroundStyle(p.secondary)
+            }
+            Slider(value: $opacity, in: 0...100) { editing in
+                if editing {
+                    model.session.beginContinuous()
+                } else {
+                    model.perform { model.session.endContinuous() }
+                }
+            }
+            .controlSize(.small)
+            .tint(accent)
+            .onChange(of: opacity) { _, v in
+                if abs(v - st.opacity * 100) > 0.5 {
+                    model.perform { model.session.setOpacity(opacity: v / 100) }
+                }
+            }
+            .accessibilityLabel("Opacity")
+        }
+    }
+
+    private func swatch(_ name: String, _ hex: String, _ p: Palette) -> some View {
+        SwatchButton(label: name, selected: st.stroke.lowercased() == hex, accent: accent, palette: p) {
+            Circle().fill(model.displayColor(hex))
+        } action: {
+            model.perform { model.session.setStrokeColor(hex: hex) }
+        }
+    }
+
+    private func section(_ title: String, _ p: Palette, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            Text(title).font(Fonts.bodyBold).foregroundStyle(p.text)
             content()
         }
     }
 }
 
-/// A row of colour circles; the selected one gets a ring. With `none`, a first "No Fill" swatch.
-struct SwatchRow: View {
-    let colors: [(String, String)]
-    let selected: String?
-    let model: CanvasModel
-    var none: Bool? = nil
-    let pick: (String?) -> Void
+/// A 20 pt colour circle. Selected: a 2 pt ring of the panel's colour, then a 2 pt accent ring.
+struct SwatchButton<Face: View>: View {
+    let label: String
+    let selected: Bool
+    let accent: Color
+    let palette: Palette
+    @ViewBuilder let face: () -> Face
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: Space.s) {
-            if let none {
-                swatch(selected: none, label: "No Fill") {
-                    Circle().strokeBorder(.secondary, lineWidth: 1)
-                        .overlay(Rectangle().fill(.secondary).frame(width: 1).rotationEffect(.degrees(45)))
-                        .clipShape(Circle())
-                } action: { pick(nil) }
-            }
-            ForEach(colors, id: \.0) { hex, name in
-                swatch(selected: selected?.lowercased() == hex, label: name) {
-                    Circle().fill(model.displayColor(hex))
-                        .overlay(Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 1))
-                } action: { pick(hex) }
-            }
-        }
-    }
-
-    private func swatch(selected: Bool, label: String, @ViewBuilder content: () -> some View, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            content()
-                .frame(width: 22, height: 22)
-                .padding(3)
-                .overlay {
+            face()
+                .frame(width: 20, height: 20)
+                .background {
                     if selected {
-                        Circle().strokeBorder(Color.accentColor, lineWidth: 2)
+                        Circle().fill(accent).frame(width: 28, height: 28)
+                        Circle().fill(palette.ring).frame(width: 24, height: 24)
                     }
                 }
                 .contentShape(Circle())
@@ -173,106 +220,108 @@ struct SwatchRow: View {
     }
 }
 
-/// A row of square choice tiles with a drawn glyph; the selected tile is tinted.
-struct TileRow<T: Equatable, Glyph: View>: View {
-    let items: [(T, String)]
-    let selected: T
-    let pick: (T) -> Void
-    @ViewBuilder let tile: (T) -> Glyph
+/// The rainbow swatch: opens the system colour panel; picking in it is one undo step per
+/// visit to the panel.
+struct OtherColourSwatch: View {
+    let selected: Bool
+    let accent: Color
+    let palette: Palette
+    let current: String
+    let pick: (String) -> Void
+    let begin: () -> Void
+    let end: () -> Void
 
     var body: some View {
-        HStack(spacing: Space.xs) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                let on = item.0 == selected
+        SwatchButton(label: "Other Colour…", selected: selected, accent: accent, palette: palette) {
+            Circle().fill(AngularGradient(
+                colors: ["#ee4444", "#eecc33", "#33cc66", "#3399ee", "#aa44dd", "#ee4444"].map { Color(hex: $0) },
+                center: .center))
+        } action: {
+            ColourPanelBridge.shared.open(current: current, pick: pick, begin: begin, end: end)
+        }
+    }
+}
+
+/// Owns the NSColorPanel target/action while the panel is used for the stroke colour.
+@MainActor
+final class ColourPanelBridge: NSObject {
+    static let shared = ColourPanelBridge()
+    private var pick: ((String) -> Void)?
+    private var end: (() -> Void)?
+    private var observer: NSObjectProtocol?
+
+    func open(current: String, pick: @escaping (String) -> Void, begin: () -> Void, end: @escaping () -> Void) {
+        finish()
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.color = NSColor(Color(hex: current))
+        self.pick = pick
+        self.end = end
+        begin()
+        panel.setTarget(self)
+        panel.setAction(#selector(changed(_:)))
+        panel.isContinuous = true
+        observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: panel, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finish() }
+        }
+        panel.orderFront(nil)
+    }
+
+    @objc private func changed(_ sender: NSColorPanel) {
+        pick?(sender.color.hex)
+    }
+
+    private func finish() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        NSColorPanel.shared.setTarget(nil)
+        NSColorPanel.shared.setAction(nil)
+        end?()
+        end = nil
+        pick = nil
+    }
+}
+
+/// The mockup's segmented control: a radius-8 track with 2 pt padding, 24 pt segments with
+/// radius 6; the selected one is raised (white, or #5a5a62 in dark, with a small shadow).
+struct Segmented<T: Equatable>: View {
+    let options: [(T, String, String)]
+    let selected: T
+    let palette: Palette
+    let pick: (T) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, o in
+                let on = o.0 == selected
                 Button {
-                    pick(item.0)
+                    pick(o.0)
                 } label: {
-                    tile(item.0)
-                        .frame(width: 36, height: 28)
-                        .foregroundStyle(on ? Color.accentColor : Color.primary)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(on ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05)))
-                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                    Text(o.1)
+                        .font(Fonts.body)
+                        .foregroundStyle(palette.text)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(palette.segment)
+                                    .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(item.1)
-                .accessibilityLabel(item.1)
+                .help(o.2)
+                .accessibilityLabel(o.2)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-    }
-}
-
-struct FillGlyph: View {
-    let fill: Fill
-
-    var body: some View {
-        Canvas { ctx, size in
-            let r = CGRect(x: 9, y: 6, width: size.width - 18, height: size.height - 12)
-            let shape = Path(roundedRect: r, cornerRadius: 3)
-            switch fill {
-            case .solid:
-                ctx.fill(shape, with: .foreground)
-            case .hachure, .crossHatch:
-                ctx.clip(to: shape)
-                var lines = Path()
-                for i in stride(from: -20.0, to: 40.0, by: 4) {
-                    lines.move(to: CGPoint(x: r.minX + i, y: r.maxY))
-                    lines.addLine(to: CGPoint(x: r.minX + i + r.height, y: r.minY))
-                    if fill == .crossHatch {
-                        lines.move(to: CGPoint(x: r.minX + i, y: r.minY))
-                        lines.addLine(to: CGPoint(x: r.minX + i + r.height, y: r.maxY))
-                    }
-                }
-                ctx.stroke(lines, with: .foreground, lineWidth: 1)
-            case .none:
-                break
-            }
-            if fill != .solid {
-                var c = ctx
-                c.clip(to: Path(CGRect(origin: .zero, size: size)))
-                c.stroke(shape, with: .foreground, lineWidth: 1.25)
-            }
-        }
-    }
-}
-
-struct DashGlyph: View {
-    let dash: Dash
-
-    var body: some View {
-        Canvas { ctx, size in
-            var p = Path()
-            p.move(to: CGPoint(x: 8, y: size.height / 2))
-            p.addLine(to: CGPoint(x: size.width - 8, y: size.height / 2))
-            let pattern: [CGFloat] = switch dash {
-            case .solid: []
-            case .dashed: [4, 3]
-            case .dotted: [0.5, 3]
-            }
-            ctx.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: pattern))
-        }
-    }
-}
-
-struct LookGlyph: View {
-    let look: ShapeLook
-
-    var body: some View {
-        Canvas { ctx, size in
-            let r = CGRect(x: 9, y: 7, width: size.width - 18, height: size.height - 14)
-            if look == .clean {
-                ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .foreground, lineWidth: 1.5)
-            } else {
-                var p = Path()
-                p.move(to: CGPoint(x: r.minX - 1, y: r.minY + 0.5))
-                p.addLine(to: CGPoint(x: r.maxX + 1, y: r.minY - 0.5))
-                p.addLine(to: CGPoint(x: r.maxX - 0.5, y: r.maxY + 1))
-                p.addLine(to: CGPoint(x: r.minX + 0.5, y: r.maxY))
-                p.addLine(to: CGPoint(x: r.minX - 0.5, y: r.minY - 1))
-                ctx.stroke(p, with: .foreground, lineWidth: 1.5)
-            }
-        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.field))
+        .accessibilityElement(children: .contain)
     }
 }
