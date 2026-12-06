@@ -50,7 +50,41 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (canvas_id, id)
      );
      CREATE INDEX elements_by_canvas_z ON elements(canvas_id, z);",
+    // 2: Space icons and last canvas; canvas order, pinning and archiving
+    "ALTER TABLE spaces ADD COLUMN icon TEXT NOT NULL DEFAULT '';
+     ALTER TABLE spaces ADD COLUMN last_canvas_id TEXT;
+     ALTER TABLE spaces ADD COLUMN archived_at INTEGER;
+     ALTER TABLE canvases ADD COLUMN sort TEXT NOT NULL DEFAULT '';
+     ALTER TABLE canvases ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE canvases ADD COLUMN archived_at INTEGER;
+     UPDATE spaces SET sort = '00000000' WHERE sort = 'a0';",
 ];
+
+/// Colours offered for new Spaces, in order (the default Space uses the first).
+pub const SPACE_COLORS: &[&str] = &["#5a63d8", "#c2600f", "#2f8a5f", "#b0417a", "#2f7fb8", "#8a5cc2", "#b8962f", "#5f6b7a"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceInfo {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub icon: String,
+    pub last_canvas_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasItem {
+    pub id: String,
+    pub space_id: String,
+    pub name: String,
+    pub pinned: bool,
+    pub updated_at: i64,
+}
+
+/// Sort keys for `n` items in order: fixed width, so text order is list order.
+fn sort_key(i: usize) -> String {
+    format!("{:08}", i * 1024)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
@@ -136,7 +170,7 @@ impl Store {
         let existing: Option<String> = self
             .conn
             .query_row(
-                "SELECT id FROM canvases ORDER BY COALESCE(opened_at, 0) DESC, created_at DESC LIMIT 1",
+                "SELECT id FROM canvases WHERE archived_at IS NULL ORDER BY COALESCE(opened_at, 0) DESC, created_at DESC LIMIT 1",
                 [],
                 |r| r.get(0),
             )
@@ -150,7 +184,7 @@ impl Store {
                 let canvas = new_id();
                 let tx = self.conn.transaction().map_err(err)?;
                 tx.execute(
-                    "INSERT INTO spaces (id, name, color, sort, created_at, updated_at) VALUES (?1, 'My Space', '#5a63d8', 'a0', ?2, ?2)",
+                    "INSERT INTO spaces (id, name, color, sort, created_at, updated_at) VALUES (?1, 'My Space', '#5a63d8', '00000000', ?2, ?2)",
                     params![space, now],
                 )
                 .map_err(err)?;
@@ -163,9 +197,7 @@ impl Store {
                 canvas
             }
         };
-        self.conn
-            .execute("UPDATE canvases SET opened_at = ?2 WHERE id = ?1", params![id, now_ms()])
-            .map_err(err)?;
+        self.mark_opened(&id)?;
         self.canvas_info(&id)
     }
 
@@ -235,6 +267,152 @@ impl Store {
         tx.execute("UPDATE canvases SET updated_at = ?2 WHERE id = ?1", params![canvas_id, now_ms()])
             .map_err(err)?;
         tx.commit().map_err(err)
+    }
+
+    /// Spaces that are not archived, in sidebar order.
+    pub fn spaces(&self) -> Result<Vec<SpaceInfo>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, color, icon, last_canvas_id FROM spaces WHERE archived_at IS NULL ORDER BY sort, created_at")
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(SpaceInfo { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, icon: r.get(3)?, last_canvas_id: r.get(4)? })
+            })
+            .map_err(err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(err)
+    }
+
+    /// Canvases of a Space that are not archived: pinned first, then in the user's order,
+    /// then newest first.
+    pub fn canvases(&self, space_id: &str) -> Result<Vec<CanvasItem>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, space_id, name, pinned, updated_at FROM canvases
+                 WHERE space_id = ?1 AND archived_at IS NULL ORDER BY pinned DESC, sort, created_at DESC",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map(params![space_id], |r| {
+                Ok(CanvasItem { id: r.get(0)?, space_id: r.get(1)?, name: r.get(2)?, pinned: r.get(3)?, updated_at: r.get(4)? })
+            })
+            .map_err(err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(err)
+    }
+
+    /// A new Space, last in the order; the colour cycles through `SPACE_COLORS`.
+    pub fn create_space(&mut self, name: &str) -> Result<SpaceInfo> {
+        let count: i64 = self.conn.query_row("SELECT COUNT(*) FROM spaces", [], |r| r.get(0)).map_err(err)?;
+        let color = SPACE_COLORS[count as usize % SPACE_COLORS.len()];
+        let id = new_id();
+        let now = now_ms();
+        self.conn
+            .execute(
+                "INSERT INTO spaces (id, name, color, sort, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![id, name, color, sort_key(count as usize + 1), now],
+            )
+            .map_err(err)?;
+        Ok(SpaceInfo { id, name: name.into(), color: color.into(), icon: String::new(), last_canvas_id: None })
+    }
+
+    /// A new, empty canvas at the top of its Space.
+    pub fn create_canvas(&mut self, space_id: &str, name: &str) -> Result<CanvasItem> {
+        let id = new_id();
+        let now = now_ms();
+        self.conn
+            .execute(
+                "INSERT INTO canvases (id, space_id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+                params![id, space_id, name, now],
+            )
+            .map_err(err)?;
+        Ok(CanvasItem { id, space_id: space_id.into(), name: name.into(), pinned: false, updated_at: now })
+    }
+
+    pub fn rename_space(&mut self, id: &str, name: &str) -> Result<()> {
+        self.exec("UPDATE spaces SET name = ?2, updated_at = ?3 WHERE id = ?1", params![id, name, now_ms()])
+    }
+
+    pub fn set_space_style(&mut self, id: &str, color: &str, icon: &str) -> Result<()> {
+        self.exec("UPDATE spaces SET color = ?2, icon = ?3, updated_at = ?4 WHERE id = ?1", params![id, color, icon, now_ms()])
+    }
+
+    pub fn rename_canvas(&mut self, id: &str, name: &str) -> Result<()> {
+        self.exec("UPDATE canvases SET name = ?2, updated_at = ?3 WHERE id = ?1", params![id, name, now_ms()])
+    }
+
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
+        self.exec("UPDATE canvases SET pinned = ?2 WHERE id = ?1", params![id, pinned])
+    }
+
+    /// Hides a canvas (it and its shapes stay in the file); `restore` brings it back.
+    pub fn archive_canvas(&mut self, id: &str, archived: bool) -> Result<()> {
+        let at = archived.then(now_ms);
+        self.exec("UPDATE canvases SET archived_at = ?2 WHERE id = ?1", params![id, at])?;
+        if archived {
+            self.exec("UPDATE spaces SET last_canvas_id = NULL WHERE last_canvas_id = ?1", params![id])?;
+        }
+        Ok(())
+    }
+
+    /// Hides a Space and its canvases; the last Space cannot be archived.
+    pub fn archive_space(&mut self, id: &str) -> Result<()> {
+        if self.spaces()?.len() <= 1 {
+            return Err("the last Space cannot be archived".into());
+        }
+        self.exec("UPDATE spaces SET archived_at = ?2 WHERE id = ?1", params![id, now_ms()])
+    }
+
+    /// Sets the order of Spaces from a list of their ids.
+    pub fn reorder_spaces(&mut self, ids: &[String]) -> Result<()> {
+        let tx = self.conn.transaction().map_err(err)?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE spaces SET sort = ?2 WHERE id = ?1", params![id, sort_key(i)]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    /// Sets the order of a Space's canvases from a list of their ids.
+    pub fn reorder_canvases(&mut self, ids: &[String]) -> Result<()> {
+        let tx = self.conn.transaction().map_err(err)?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE canvases SET sort = ?2 WHERE id = ?1", params![id, sort_key(i)]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    /// Marks a canvas as open: most recent overall, and the one its Space reopens.
+    pub fn mark_opened(&mut self, canvas_id: &str) -> Result<()> {
+        self.exec("UPDATE canvases SET opened_at = ?2 WHERE id = ?1", params![canvas_id, now_ms()])?;
+        self.exec(
+            "UPDATE spaces SET last_canvas_id = ?1 WHERE id = (SELECT space_id FROM canvases WHERE id = ?1)",
+            params![canvas_id],
+        )
+    }
+
+    /// The canvas a Space opens on: its last one, else its first, else a new one.
+    pub fn canvas_for_space(&mut self, space_id: &str) -> Result<String> {
+        let last: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT c.id FROM spaces s JOIN canvases c ON c.id = s.last_canvas_id
+                 WHERE s.id = ?1 AND c.archived_at IS NULL",
+                params![space_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        if let Some(id) = last {
+            return Ok(id);
+        }
+        if let Some(first) = self.canvases(space_id)?.into_iter().next() {
+            return Ok(first.id);
+        }
+        Ok(self.create_canvas(space_id, "Untitled Canvas")?.id)
+    }
+
+    fn exec(&self, sql: &str, p: impl rusqlite::Params) -> Result<()> {
+        self.conn.execute(sql, p).map(|_| ()).map_err(err)
     }
 
     pub fn save_camera(&mut self, canvas_id: &str, camera: Camera) -> Result<()> {
@@ -396,6 +574,39 @@ mod tests {
         assert_eq!(loaded, vec![a, b]);
         assert!(loaded[0].is_deleted, "deleted shapes stay deleted");
         assert_eq!(s.canvas_info(&canvas).unwrap().camera.unwrap().zoom, 1.5);
+    }
+
+    #[test]
+    fn spaces_and_canvases_crud() {
+        let path = temp_store("crud");
+        let mut s = Store::open(&path).unwrap();
+        let first = s.open_default_canvas().unwrap();
+        let work = s.create_space("Work").unwrap();
+        assert_eq!(s.spaces().unwrap().iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["My Space", "Work"]);
+        assert_ne!(work.color, first.space_color);
+        // An empty Space opens on a new canvas, then reopens the same one.
+        let c = s.canvas_for_space(&work.id).unwrap();
+        assert_eq!(s.canvas_for_space(&work.id).unwrap(), c);
+        let b = s.create_canvas(&work.id, "Plan").unwrap();
+        s.mark_opened(&b.id).unwrap();
+        assert_eq!(s.canvas_for_space(&work.id).unwrap(), b.id, "a Space reopens its last canvas");
+        s.rename_canvas(&b.id, "Roadmap").unwrap();
+        s.reorder_canvases(&[c.clone(), b.id.clone()]).unwrap();
+        assert_eq!(s.canvases(&work.id).unwrap().iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Untitled Canvas", "Roadmap"]);
+        s.set_pinned(&b.id, true).unwrap();
+        assert_eq!(s.canvases(&work.id).unwrap()[0].id, b.id, "pinned first");
+        s.archive_canvas(&b.id, true).unwrap();
+        assert_eq!(s.canvases(&work.id).unwrap().len(), 1);
+        assert_eq!(s.canvas_for_space(&work.id).unwrap(), c, "archived last canvas falls back");
+        s.archive_canvas(&b.id, false).unwrap();
+        assert_eq!(s.canvases(&work.id).unwrap().len(), 2);
+        s.set_space_style(&work.id, "#2f8a5f", "🧭").unwrap();
+        s.rename_space(&work.id, "Office").unwrap();
+        s.reorder_spaces(&[work.id.clone(), first.space_id.clone()]).unwrap();
+        let sp = s.spaces().unwrap();
+        assert_eq!((sp[0].name.as_str(), sp[0].icon.as_str(), sp[0].color.as_str()), ("Office", "🧭", "#2f8a5f"));
+        s.archive_space(&work.id).unwrap();
+        assert!(s.archive_space(&first.space_id).is_err(), "the last Space stays");
     }
 
     #[test]

@@ -864,3 +864,179 @@ impl CanvasSession {
         }
     }
 }
+
+/// A Space as the sidebar and Space bar show it.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct SpaceRecord {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub icon: String,
+}
+
+/// A canvas row in the sidebar.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct CanvasRecord {
+    pub id: String,
+    pub name: String,
+    pub pinned: bool,
+    pub updated_at: i64,
+}
+
+impl CanvasSession {
+    fn store(&self) -> Result<Store, CanvasError> {
+        Store::open(&Store::default_path()).map_err(CanvasError::Store)
+    }
+
+    /// Saves what is pending, then shows another canvas: its shapes, camera, Space and title.
+    fn switch_to(&self, canvas_id: &str) -> Result<(), CanvasError> {
+        let mut s = self.lock();
+        if s.canvas_id == canvas_id {
+            return Ok(());
+        }
+        s.ed.end_continuous_edit();
+        if s.ed.is_dragging() {
+            s.ed.cancel_gesture();
+        }
+        s.after_edit();
+        s.save_camera(true);
+        if let Some(saver) = &s.saver {
+            saver.flush();
+        }
+        let mut store = self.store()?;
+        let info = store.canvas_info(canvas_id).map_err(CanvasError::Store)?;
+        let elements = store.load_elements(canvas_id).map_err(CanvasError::Store)?;
+        store.mark_opened(canvas_id).map_err(CanvasError::Store)?;
+        let tool = s.ed.tool;
+        let mut ed = Editor::new(Scene::from_elements(elements));
+        ed.tool = tool;
+        let (w, h) = s.size;
+        ed.camera = match info.camera {
+            Some(c) => editor::Camera { pan: Vec2::new(c.pan_x, c.pan_y), zoom: c.zoom.clamp(editor::MIN_ZOOM, editor::MAX_ZOOM) },
+            None => editor::Camera { pan: Vec2::new(w / 2.0, h / 2.0), zoom: 1.0 },
+        };
+        s.camera_saved = ed.camera;
+        s.ed = ed;
+        s.canvas_id = info.id;
+        s.title.canvas = info.name;
+        s.title.space = info.space_name;
+        s.title.space_color = info.space_color;
+        s.renderer.invalidate_world();
+        s.ed.scene_changed = false;
+        s.dirty = true;
+        Ok(())
+    }
+
+    fn space_id(&self) -> Result<String, CanvasError> {
+        let id = self.lock().canvas_id.clone();
+        Ok(self.store()?.canvas_info(&id).map_err(CanvasError::Store)?.space_id)
+    }
+
+    fn refresh_title(&self) -> Result<(), CanvasError> {
+        let id = self.lock().canvas_id.clone();
+        let info = self.store()?.canvas_info(&id).map_err(CanvasError::Store)?;
+        let mut s = self.lock();
+        s.title.canvas = info.name;
+        s.title.space = info.space_name;
+        s.title.space_color = info.space_color;
+        s.dirty = true;
+        Ok(())
+    }
+}
+
+#[uniffi::export]
+impl CanvasSession {
+    pub fn current_canvas_id(&self) -> String {
+        self.lock().canvas_id.clone()
+    }
+
+    pub fn current_space_id(&self) -> Result<String, CanvasError> {
+        self.space_id()
+    }
+
+    pub fn spaces(&self) -> Result<Vec<SpaceRecord>, CanvasError> {
+        Ok(self
+            .store()?
+            .spaces()
+            .map_err(CanvasError::Store)?
+            .into_iter()
+            .map(|s| SpaceRecord { id: s.id, name: s.name, color: s.color, icon: s.icon })
+            .collect())
+    }
+
+    pub fn canvases(&self, space_id: String) -> Result<Vec<CanvasRecord>, CanvasError> {
+        Ok(self
+            .store()?
+            .canvases(&space_id)
+            .map_err(CanvasError::Store)?
+            .into_iter()
+            .map(|c| CanvasRecord { id: c.id, name: c.name, pinned: c.pinned, updated_at: c.updated_at })
+            .collect())
+    }
+
+    pub fn open_canvas(&self, id: String) -> Result<(), CanvasError> {
+        self.switch_to(&id)
+    }
+
+    /// Opens a Space on the canvas it was last on (a new one if it has none).
+    pub fn open_space(&self, id: String) -> Result<(), CanvasError> {
+        let canvas = self.store()?.canvas_for_space(&id).map_err(CanvasError::Store)?;
+        self.switch_to(&canvas)
+    }
+
+    /// A new canvas in the current Space, opened. Returns its id.
+    pub fn new_canvas(&self) -> Result<String, CanvasError> {
+        let space = self.space_id()?;
+        let c = self.store()?.create_canvas(&space, "Untitled Canvas").map_err(CanvasError::Store)?;
+        self.switch_to(&c.id)?;
+        Ok(c.id)
+    }
+
+    /// A new Space with one empty canvas, opened. Returns its id.
+    pub fn new_space(&self, name: String) -> Result<String, CanvasError> {
+        let sp = self.store()?.create_space(&name).map_err(CanvasError::Store)?;
+        self.open_space(sp.id.clone())?;
+        Ok(sp.id)
+    }
+
+    pub fn rename_canvas(&self, id: String, name: String) -> Result<(), CanvasError> {
+        self.store()?.rename_canvas(&id, &name).map_err(CanvasError::Store)?;
+        self.refresh_title()
+    }
+
+    pub fn rename_space(&self, id: String, name: String) -> Result<(), CanvasError> {
+        self.store()?.rename_space(&id, &name).map_err(CanvasError::Store)?;
+        self.refresh_title()
+    }
+
+    pub fn set_space_style(&self, id: String, color: String, icon: String) -> Result<(), CanvasError> {
+        self.store()?.set_space_style(&id, &color, &icon).map_err(CanvasError::Store)?;
+        self.refresh_title()
+    }
+
+    pub fn set_pinned(&self, id: String, pinned: bool) -> Result<(), CanvasError> {
+        self.store()?.set_pinned(&id, pinned).map_err(CanvasError::Store)
+    }
+
+    /// Archives a canvas; if it is open, the Space moves to another canvas.
+    pub fn archive_canvas(&self, id: String) -> Result<(), CanvasError> {
+        let space = self.space_id()?;
+        self.store()?.archive_canvas(&id, true).map_err(CanvasError::Store)?;
+        if self.lock().canvas_id == id {
+            self.open_space(space)?;
+        }
+        Ok(())
+    }
+
+    pub fn restore_canvas(&self, id: String) -> Result<(), CanvasError> {
+        self.store()?.archive_canvas(&id, false).map_err(CanvasError::Store)
+    }
+
+    pub fn reorder_spaces(&self, ids: Vec<String>) -> Result<(), CanvasError> {
+        self.store()?.reorder_spaces(&ids).map_err(CanvasError::Store)
+    }
+
+    pub fn reorder_canvases(&self, ids: Vec<String>) -> Result<(), CanvasError> {
+        self.store()?.reorder_canvases(&ids).map_err(CanvasError::Store)
+    }
+}
