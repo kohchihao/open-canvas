@@ -5,20 +5,30 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod editor;
 mod session;
 mod stats;
 
-pub use session::{CanvasError, CanvasSession, FrameReport, Tool};
+pub use editor::{Handle, Hover, Tool};
+pub use session::{Align, CanvasError, CanvasSession, CanvasTitle, Dash, EditorState, Fill, FrameReport, ShapeLook, TextEditInfo};
 pub use stats::FrameStats;
 
-/// Writes a benchmark scene to a PNG with the CPU renderer. Used by the headless export check.
+/// Text sizes the inspector offers (Small, Medium, Large, Extra Large).
 #[uniffi::export]
-pub fn export_random_scene_png(count: u32, path: String) -> Result<String, CanvasError> {
-    let doc = oc_render::Document {
-        elements: oc_render::random_rects(count as usize, 42, 1),
-    };
-    let out = oc_render::export::render_png(&doc, 1.0, 20.0, oc_render::Color::WHITE)
-        .map_err(CanvasError::Export)?;
-    std::fs::write(&path, &out.png).map_err(|e| CanvasError::Export(e.to_string()))?;
-    Ok(format!("{}x{} px", out.width, out.height))
+pub fn font_sizes() -> Vec<f64> {
+    editor::FONT_SIZES.to_vec()
+}
+
+/// The bundled text font (Inter, SIL OFL 1.1), so the Swift text editor matches the canvas.
+#[uniffi::export]
+pub fn bundled_font() -> Vec<u8> {
+    oc_render::text::INTER.to_vec()
+}
+
+/// How a stored colour looks on the canvas in the light or dark theme, as `#rrggbb`.
+#[uniffi::export]
+pub fn display_color(hex: String, dark: bool) -> String {
+    let theme = if dark { oc_render::Theme::Dark } else { oc_render::Theme::Light };
+    let c = theme.map(oc_render::shapes::color(&hex, 1.0)).to_rgba8();
+    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }

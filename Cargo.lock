@@ -1354,7 +1354,9 @@ name = "oc-ffi"
 version = "0.1.0"
 dependencies = [
  "log",
+ "oc-model",
  "oc-render",
+ "oc-store",
  "thiserror",
  "uniffi",
  "vello",

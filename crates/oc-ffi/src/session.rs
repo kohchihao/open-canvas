@@ -1,20 +1,117 @@
-//! One open canvas: document, view transform, tool state and the GPU surface.
+//! One open canvas for the Swift shell: the editor, the store, the GPU surface and frame stats.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
+use oc_model::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape as _, Vec2};
+use oc_model::{FillStyle, Look, Scene, StrokeStyle};
 use oc_render::gpu::GpuCanvas;
-use oc_render::kurbo::{Affine, Point, Rect, Vec2};
-use oc_render::{Color, Document, Element, Shape, SplitMix, StrokePoint};
-use vello::Scene;
+use oc_render::painter::pen;
+use oc_render::{Color, Painter, Renderer, SplitMix, Theme, palette, theme};
+use oc_store::{Camera as StoredCamera, Saver, Store};
+use vello::Scene as VelloScene;
 
+use crate::editor::{self, Editor, Frame, Handle, Hover, Tool};
 use crate::stats::{FrameStats, Recorder};
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tool {
-    Rectangle,
-    Pen,
-    Hand,
+pub enum ShapeLook {
+    Clean,
+    Sketchy,
+}
+
+impl From<ShapeLook> for Look {
+    fn from(l: ShapeLook) -> Self {
+        match l {
+            ShapeLook::Clean => Look::Clean,
+            ShapeLook::Sketchy => Look::Sketchy,
+        }
+    }
+}
+
+impl From<Look> for ShapeLook {
+    fn from(l: Look) -> Self {
+        match l {
+            Look::Clean => ShapeLook::Clean,
+            Look::Sketchy => ShapeLook::Sketchy,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    None,
+    Hachure,
+    CrossHatch,
+    Solid,
+}
+
+impl From<Fill> for FillStyle {
+    fn from(f: Fill) -> Self {
+        match f {
+            Fill::None => FillStyle::None,
+            Fill::Hachure => FillStyle::Hachure,
+            Fill::CrossHatch => FillStyle::CrossHatch,
+            Fill::Solid => FillStyle::Solid,
+        }
+    }
+}
+
+impl From<FillStyle> for Fill {
+    fn from(f: FillStyle) -> Self {
+        match f {
+            FillStyle::None => Fill::None,
+            FillStyle::Hachure => Fill::Hachure,
+            FillStyle::CrossHatch => Fill::CrossHatch,
+            FillStyle::Solid => Fill::Solid,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dash {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl From<Dash> for StrokeStyle {
+    fn from(d: Dash) -> Self {
+        match d {
+            Dash::Solid => StrokeStyle::Solid,
+            Dash::Dashed => StrokeStyle::Dashed,
+            Dash::Dotted => StrokeStyle::Dotted,
+        }
+    }
+}
+
+impl From<StrokeStyle> for Dash {
+    fn from(d: StrokeStyle) -> Self {
+        match d {
+            StrokeStyle::Solid => Dash::Solid,
+            StrokeStyle::Dashed => Dash::Dashed,
+            StrokeStyle::Dotted => Dash::Dotted,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+impl From<oc_model::TextAlign> for Align {
+    fn from(a: oc_model::TextAlign) -> Self {
+        match a {
+            oc_model::TextAlign::Left => Align::Left,
+            oc_model::TextAlign::Center => Align::Center,
+            oc_model::TextAlign::Right => Align::Right,
+        }
+    }
 }
 
 #[derive(uniffi::Error, thiserror::Error, Debug)]
@@ -23,6 +120,8 @@ pub enum CanvasError {
     Surface(String),
     #[error("export: {0}")]
     Export(String),
+    #[error("store: {0}")]
+    Store(String),
 }
 
 /// What one `render` call did.
@@ -34,40 +133,83 @@ pub struct FrameReport {
     pub acquire_ms: f64,
     pub build_ms: f64,
     pub gpu_wait_ms: f64,
+    pub visible: u64,
     pub error: Option<String>,
 }
 
-enum Gesture {
-    None,
-    Rect { start: Point, current: Point, seed: u64 },
-    Pen { points: Vec<StrokePoint>, simulate: bool },
-    Pan { last: Point },
+/// What the inspector and menus show.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct EditorState {
+    /// Changes whenever anything below may have changed.
+    pub version: u64,
+    pub tool: Tool,
+    pub selection_count: u64,
+    /// The selection holds text (shows the text size row).
+    pub has_text: bool,
+    /// The selection holds a shape with an inside (shows the fill rows).
+    pub has_fill: bool,
+    pub stroke: String,
+    pub fill: String,
+    pub fill_style: Fill,
+    pub stroke_width: f64,
+    pub dash: Dash,
+    pub opacity: f64,
+    pub look: ShapeLook,
+    pub font_size: f64,
+    pub undo_label: Option<String>,
+    pub redo_label: Option<String>,
+    pub can_paste: bool,
+    pub shape_count: u64,
+}
+
+/// A text the Swift side should put a text view on.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct TextEditInfo {
+    pub id: String,
+    pub text: String,
+    /// View points: the top left of the text box, or its centre when `centered`.
+    pub x: f64,
+    pub y: f64,
+    pub centered: bool,
+    /// Font size in view points (world size × zoom).
+    pub font_size: f64,
+    pub line_height: f64,
+    pub align: Align,
+    pub color: String,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct CanvasTitle {
+    pub canvas: String,
+    pub space: String,
+    pub space_color: String,
+    pub store_path: String,
 }
 
 struct State {
-    doc: Document,
-    /// All committed elements, encoded once in world coordinates.
-    world: Scene,
-    world_dirty: bool,
-    /// Reused per-frame scene: `world` appended under the view transform, plus the live gesture.
-    frame: Scene,
+    ed: Editor,
+    renderer: Renderer,
+    frame: VelloScene,
     gpu: Option<GpuCanvas>,
     /// View size in points and backing scale.
     size: (f64, f64),
     scale: f64,
-    /// screen point = world * zoom + pan
-    pan: Vec2,
-    zoom: f64,
-    tool: Tool,
-    gesture: Gesture,
-    live: Option<Element>,
+    theme: Theme,
+    show_grid: bool,
     dirty: bool,
-    next_id: u64,
     rng: SplitMix,
     wait_for_gpu: bool,
     /// Timestamp (seconds, CACurrentMediaTime clock) of the oldest input not yet on screen.
     pending_input: Option<f64>,
     recorder: Recorder,
+    // Persistence.
+    saver: Option<Saver>,
+    canvas_id: String,
+    title: CanvasTitle,
+    camera_saved: editor::Camera,
+    camera_saved_at: Instant,
+    camera_placed: bool,
+    last_visible: usize,
 }
 
 #[derive(uniffi::Object)]
@@ -75,24 +217,34 @@ pub struct CanvasSession {
     state: Mutex<State>,
 }
 
-const STROKE: Color = Color::from_rgb8(0x1e, 0x1e, 0x1e);
-const BACKGROUND: Color = Color::WHITE;
-const PEN_SIZE: f64 = 4.0;
-
 impl CanvasSession {
     fn lock(&self) -> MutexGuard<'_, State> {
         // A panic while drawing must not wedge the UI: keep using the state.
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Runs an editor operation, then saves what it committed and schedules a redraw.
+    fn edit<R>(&self, f: impl FnOnce(&mut Editor) -> R) -> R {
+        let mut s = self.lock();
+        let r = f(&mut s.ed);
+        s.after_edit();
+        r
+    }
 }
 
 impl State {
-    fn to_world(&self, x: f64, y: f64) -> Point {
-        Point::new((x - self.pan.x) / self.zoom, (y - self.pan.y) / self.zoom)
-    }
-
-    fn view_transform(&self) -> Affine {
-        Affine::scale(self.scale) * Affine::translate(self.pan) * Affine::scale(self.zoom)
+    fn after_edit(&mut self) {
+        if !self.ed.saved.is_empty() {
+            let saved = std::mem::take(&mut self.ed.saved);
+            if let Some(saver) = &self.saver {
+                saver.save(&self.canvas_id, saved);
+            }
+        }
+        if self.ed.scene_changed {
+            self.ed.scene_changed = false;
+            self.renderer.invalidate_world();
+        }
+        self.dirty = true;
     }
 
     fn mark_input(&mut self, timestamp: f64) {
@@ -102,57 +254,132 @@ impl State {
         self.dirty = true;
     }
 
-    fn commit(&mut self, element: Element) {
-        element.draw(&mut self.world, Affine::IDENTITY);
-        self.doc.elements.push(element);
-        self.dirty = true;
+    fn save_camera(&mut self, force: bool) {
+        let cam = self.ed.camera;
+        if cam == self.camera_saved || (!force && self.camera_saved_at.elapsed().as_secs_f64() < 0.5) {
+            return;
+        }
+        if let Some(saver) = &self.saver {
+            saver.save_camera(&self.canvas_id, StoredCamera { pan_x: cam.pan.x, pan_y: cam.pan.y, zoom: cam.zoom });
+        }
+        self.camera_saved = cam;
+        self.camera_saved_at = Instant::now();
     }
 
-    fn update_live(&mut self) {
-        self.live = match &self.gesture {
-            Gesture::Rect { start, current, seed } => Some(Element::new(
-                0,
-                Shape::Rect { rect: Rect::from_points(*start, *current), seed: *seed, fill: None },
-                STROKE,
-                2.0,
-            )),
-            Gesture::Pen { points, simulate } => Some(Element::new(
-                0,
-                Shape::Freehand { points: points.clone(), size: PEN_SIZE, simulate_pressure: *simulate },
-                STROKE,
-                PEN_SIZE,
-            )),
-            _ => None,
+    /// Selection frame, handles and marquee, in device pixels.
+    fn draw_overlay(&mut self) {
+        let scale = self.scale;
+        let to_dev = Affine::scale(scale);
+        let accent = self.theme.map_line(palette::ACCENT);
+        let handle_fill = match self.theme {
+            Theme::Light => Color::WHITE,
+            Theme::Dark => Color::from_rgb8(0x2a, 0x2a, 0x2e),
         };
+        let cam = self.ed.camera;
+        let f = &mut self.frame;
+        if let Some(m) = self.ed.marquee() {
+            let r = Rect::from_points(cam.to_screen(m.origin()), cam.to_screen(Point::new(m.x1, m.y1)));
+            let path = r.to_path(0.1);
+            Painter::fill(f, to_dev, &path, accent.with_alpha(0.08));
+            Painter::stroke(f, to_dev, &path, &pen(1.0), accent.with_alpha(0.8));
+        }
+        let selected = self.ed.selected();
+        if selected.len() > 1 {
+            // A thin outline around each selected shape, inside the group frame.
+            for e in &selected {
+                let t = cam.affine() * e.transform();
+                let corners = [e.local_rect().origin(), Point::new(e.width, 0.0), Point::new(e.width, e.height), Point::new(0.0, e.height)];
+                let mut p = BezPath::new();
+                for (i, c) in corners.iter().enumerate() {
+                    let q = t * *c;
+                    if i == 0 { p.move_to(q) } else { p.line_to(q) }
+                }
+                p.close_path();
+                Painter::stroke(f, to_dev, &p, &pen(1.0), accent.with_alpha(0.45));
+            }
+        }
+        let Some(frame) = self.ed.frame() else { return };
+        if let Frame::Box { corners, .. } = &frame {
+            let mut p = BezPath::new();
+            for (i, c) in corners.iter().enumerate() {
+                let q = cam.to_screen(*c);
+                if i == 0 { p.move_to(q) } else { p.line_to(q) }
+            }
+            p.close_path();
+            Painter::stroke(f, to_dev, &p, &pen(1.25), accent);
+        }
+        if self.ed.is_dragging() {
+            return; // handles get in the way while moving
+        }
+        for (h, at) in self.ed.handles() {
+            let path = if h == Handle::Rotate || h == Handle::Start || h == Handle::End {
+                Circle::new(at, 4.5).to_path(0.1)
+            } else {
+                Rect::from_center_size(at, (8.0, 8.0)).to_rounded_rect(2.0).to_path(0.1)
+            };
+            Painter::fill(f, to_dev, &path, handle_fill);
+            Painter::stroke(f, to_dev, &path, &pen(1.25), accent);
+        }
     }
+}
+
+fn open_store() -> Result<(Saver, String, CanvasTitle, Vec<oc_model::Element>, Option<StoredCamera>), String> {
+    let path: PathBuf = Store::default_path();
+    let mut store = Store::open(&path)?;
+    let info = store.open_default_canvas()?;
+    let elements = store.load_elements(&info.id)?;
+    drop(store);
+    let saver = Saver::start(path.clone())?;
+    let title = CanvasTitle {
+        canvas: info.name.clone(),
+        space: info.space_name.clone(),
+        space_color: info.space_color.clone(),
+        store_path: path.display().to_string(),
+    };
+    Ok((saver, info.id, title, elements, info.camera))
 }
 
 #[uniffi::export]
 impl CanvasSession {
+    /// Opens the default canvas from the store at `$OPENCANVAS_STORE` or
+    /// `~/Library/Application Support/OpenCanvas/library.sqlite`.
     #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
+    pub fn open() -> Result<Arc<Self>, CanvasError> {
+        let (saver, canvas_id, title, elements, camera) = open_store().map_err(CanvasError::Store)?;
+        let mut ed = Editor::new(Scene::from_elements(elements));
+        let placed = camera.is_some();
+        if let Some(c) = camera {
+            ed.camera = editor::Camera { pan: Vec2::new(c.pan_x, c.pan_y), zoom: c.zoom.clamp(editor::MIN_ZOOM, editor::MAX_ZOOM) };
+        }
+        let cam = ed.camera;
+        Ok(Arc::new(Self {
             state: Mutex::new(State {
-                doc: Document::default(),
-                world: Scene::new(),
-                world_dirty: false,
-                frame: Scene::new(),
+                ed,
+                renderer: Renderer::new(),
+                frame: VelloScene::new(),
                 gpu: None,
                 size: (1.0, 1.0),
                 scale: 2.0,
-                pan: Vec2::ZERO,
-                zoom: 1.0,
-                tool: Tool::Pen,
-                gesture: Gesture::None,
-                live: None,
+                theme: Theme::Light,
+                show_grid: true,
                 dirty: true,
-                next_id: 1,
                 rng: SplitMix(0x0C0FFEE),
                 wait_for_gpu: false,
                 pending_input: None,
                 recorder: Recorder::default(),
+                saver: Some(saver),
+                canvas_id,
+                title,
+                camera_saved: cam,
+                camera_saved_at: Instant::now(),
+                camera_placed: placed,
+                last_visible: 0,
             }),
-        })
+        }))
+    }
+
+    pub fn title(&self) -> CanvasTitle {
+        self.lock().title.clone()
     }
 
     /// Hands the view's `CAMetalLayer` to Rust. `layer_ptr` is the layer's address; the Swift
@@ -161,10 +388,14 @@ impl CanvasSession {
         let mut s = self.lock();
         s.size = (width, height);
         s.scale = scale;
+        if !s.camera_placed {
+            // First open: put the world origin in the middle of the view.
+            s.ed.camera.pan = Vec2::new(width / 2.0, height / 2.0);
+            s.camera_placed = true;
+        }
         let (pw, ph) = ((width * scale).round() as u32, (height * scale).round() as u32);
         // SAFETY: the Swift view owns the layer and outlives this session's use of it.
-        let gpu = unsafe { GpuCanvas::new(layer_ptr as usize as *mut std::ffi::c_void, pw, ph) }
-            .map_err(CanvasError::Surface)?;
+        let gpu = unsafe { GpuCanvas::new(layer_ptr as usize as *mut std::ffi::c_void, pw, ph) }.map_err(CanvasError::Surface)?;
         let name = gpu.adapter_name.clone();
         s.gpu = Some(gpu);
         s.dirty = true;
@@ -182,154 +413,309 @@ impl CanvasSession {
         s.dirty = true;
     }
 
+    // MARK: State for the UI
+
+    pub fn state_version(&self) -> u64 {
+        self.lock().ed.ui_version
+    }
+
+    pub fn state(&self) -> EditorState {
+        let s = self.lock();
+        let ed = &s.ed;
+        let (style, font_size) = ed.shown_style();
+        let sel = ed.selected();
+        let has_text = sel.iter().any(|e| matches!(e.kind, oc_model::Kind::Text { .. }))
+            || (sel.is_empty() && ed.tool == Tool::Text);
+        let has_fill = if sel.is_empty() {
+            matches!(ed.tool, Tool::Select | Tool::Rectangle | Tool::Ellipse | Tool::Diamond)
+        } else {
+            sel.iter().any(|e| e.kind.is_box())
+        };
+        EditorState {
+            version: ed.ui_version,
+            tool: ed.tool,
+            selection_count: sel.len() as u64,
+            has_text,
+            has_fill,
+            stroke: style.stroke.clone(),
+            fill: style.fill.clone(),
+            fill_style: style.fill_style.into(),
+            stroke_width: style.stroke_width,
+            dash: style.stroke_style.into(),
+            opacity: style.opacity,
+            look: style.look.into(),
+            font_size,
+            undo_label: ed.doc.undo_label().map(str::to_string),
+            redo_label: ed.doc.redo_label().map(str::to_string),
+            can_paste: ed.can_paste(),
+            shape_count: ed.doc.scene.len_live() as u64,
+        }
+    }
+
+    // MARK: Tools and pointer input
+
     pub fn set_tool(&self, tool: Tool) {
-        self.lock().tool = tool;
+        self.edit(|ed| ed.set_tool(tool));
     }
 
     pub fn tool(&self) -> Tool {
-        self.lock().tool
+        self.lock().ed.tool
     }
 
     /// Pointer input in view points (origin top left). `timestamp` is the event's time on the
     /// `CACurrentMediaTime` clock; `has_pressure` is true for tablet pens.
-    pub fn pointer_down(&self, x: f64, y: f64, pressure: f32, has_pressure: bool, timestamp: f64) {
+    pub fn pointer_down(&self, x: f64, y: f64, shift: bool, pressure: f32, has_pressure: bool, timestamp: f64) {
         let mut s = self.lock();
-        let p = s.to_world(x, y);
-        s.gesture = match s.tool {
-            Tool::Rectangle => {
-                let seed = s.rng.next_u64();
-                Gesture::Rect { start: p, current: p, seed }
-            }
-            Tool::Pen => Gesture::Pen {
-                points: vec![StrokePoint { x: p.x, y: p.y, pressure }],
-                simulate: !has_pressure,
-            },
-            Tool::Hand => Gesture::Pan { last: Point::new(x, y) },
-        };
-        s.update_live();
+        s.ed.pointer_down(Point::new(x, y), shift, pressure as f64, has_pressure);
+        s.after_edit();
         s.mark_input(timestamp);
     }
 
-    pub fn pointer_drag(&self, x: f64, y: f64, pressure: f32, timestamp: f64) {
+    pub fn pointer_drag(&self, x: f64, y: f64, shift: bool, pressure: f32, timestamp: f64) {
         let mut s = self.lock();
-        let p = s.to_world(x, y);
-        let mut pan_by = None;
-        match &mut s.gesture {
-            Gesture::Rect { current, .. } => *current = p,
-            Gesture::Pen { points, .. } => points.push(StrokePoint { x: p.x, y: p.y, pressure }),
-            Gesture::Pan { last } => {
-                pan_by = Some(Vec2::new(x - last.x, y - last.y));
-                *last = Point::new(x, y);
-            }
-            Gesture::None => return,
-        }
-        if let Some(d) = pan_by {
-            s.pan += d;
+        s.ed.pointer_drag(Point::new(x, y), shift, pressure as f64);
+        s.after_edit();
+        s.mark_input(timestamp);
+    }
+
+    pub fn pointer_up(&self, x: f64, y: f64, shift: bool, pressure: f32, timestamp: f64) {
+        let mut s = self.lock();
+        s.ed.pointer_up(Point::new(x, y), shift, pressure as f64);
+        s.after_edit();
+        s.mark_input(timestamp);
+    }
+
+    pub fn hover(&self, x: f64, y: f64) -> Hover {
+        self.lock().ed.hover(Point::new(x, y))
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.lock().ed.is_dragging()
+    }
+
+    // MARK: Commands
+
+    pub fn escape(&self) {
+        self.edit(|ed| ed.escape());
+    }
+
+    pub fn select_all(&self) {
+        self.edit(|ed| ed.select_all());
+    }
+
+    pub fn delete_selection(&self) {
+        self.edit(|ed| ed.delete_selection());
+    }
+
+    pub fn duplicate(&self) {
+        self.edit(|ed| ed.duplicate());
+    }
+
+    pub fn copy(&self) -> u64 {
+        self.edit(|ed| ed.copy() as u64)
+    }
+
+    pub fn cut(&self) {
+        self.edit(|ed| ed.cut());
+    }
+
+    pub fn paste(&self) {
+        self.edit(|ed| ed.paste());
+    }
+
+    /// Moves the selection by (dx, dy) view points.
+    pub fn nudge(&self, dx: f64, dy: f64) {
+        self.edit(|ed| {
+            let z = ed.camera.zoom;
+            ed.nudge(dx / z, dy / z)
+        });
+    }
+
+    pub fn undo(&self) -> Option<String> {
+        self.edit(|ed| ed.undo())
+    }
+
+    pub fn redo(&self) -> Option<String> {
+        self.edit(|ed| ed.redo())
+    }
+
+    // MARK: Style
+
+    pub fn set_stroke_color(&self, hex: String) {
+        self.edit(|ed| ed.apply_style("Change Stroke", |s| s.stroke = hex.clone()));
+    }
+
+    pub fn set_fill_color(&self, hex: String) {
+        self.edit(|ed| {
+            ed.apply_style("Change Fill", |s| {
+                s.fill = hex.clone();
+                if s.fill_style == FillStyle::None {
+                    s.fill_style = FillStyle::Solid;
+                }
+            })
+        });
+    }
+
+    pub fn set_fill_style(&self, fill: Fill) {
+        self.edit(|ed| ed.apply_style("Change Fill", |s| s.fill_style = fill.into()));
+    }
+
+    pub fn set_stroke_width(&self, width: f64) {
+        self.edit(|ed| ed.apply_style("Change Stroke Width", |s| s.stroke_width = width.clamp(0.5, 32.0)));
+    }
+
+    pub fn set_dash(&self, dash: Dash) {
+        self.edit(|ed| ed.apply_style("Change Stroke Style", |s| s.stroke_style = dash.into()));
+    }
+
+    pub fn set_opacity(&self, opacity: f64) {
+        self.edit(|ed| ed.apply_style("Change Opacity", |s| s.opacity = opacity.clamp(0.0, 1.0)));
+    }
+
+    pub fn set_look(&self, look: ShapeLook) {
+        self.edit(|ed| ed.apply_style("Change Look", |s| s.look = look.into()));
+    }
+
+    pub fn set_font_size(&self, size: f64) {
+        self.edit(|ed| ed.set_font_size(size));
+    }
+
+    /// A slider drag starts: the changes until `end_continuous` are one undo step.
+    pub fn begin_continuous(&self) {
+        self.lock().ed.begin_continuous();
+    }
+
+    pub fn end_continuous(&self) {
+        self.edit(|ed| ed.end_continuous_edit());
+    }
+
+    // MARK: Text
+
+    /// The text shape under a view point.
+    pub fn text_at(&self, x: f64, y: f64) -> Option<String> {
+        self.lock().ed.text_at(Point::new(x, y))
+    }
+
+    /// Starts typing into the text `id`, or a new text at (x, y) (centred on the box shape under
+    /// the point when `in_shape`).
+    pub fn begin_text(&self, id: Option<String>, x: f64, y: f64, in_shape: bool) -> Option<TextEditInfo> {
+        let mut s = self.lock();
+        let edit = s.ed.begin_text(id, Point::new(x, y), in_shape)?;
+        s.after_edit();
+        let cam = s.ed.camera;
+        let at = cam.to_screen(edit.anchor);
+        Some(TextEditInfo {
+            id: edit.id,
+            text: edit.text,
+            x: at.x,
+            y: at.y,
+            centered: edit.centered,
+            font_size: edit.font_size * cam.zoom,
+            line_height: oc_render::text::LINE_HEIGHT,
+            align: edit.align.into(),
+            color: edit.color,
+        })
+    }
+
+    pub fn commit_text(&self, text: String) -> Option<String> {
+        self.edit(|ed| ed.commit_text(&text))
+    }
+
+    pub fn cancel_text(&self) {
+        self.edit(|ed| ed.cancel_text());
+    }
+
+    // MARK: View
+
+    /// Light or dark canvas. Colours are mapped at draw time; stored colours don't change.
+    pub fn set_dark(&self, dark: bool) {
+        let mut s = self.lock();
+        let theme = if dark { Theme::Dark } else { Theme::Light };
+        if s.theme != theme {
+            s.theme = theme;
+            s.renderer.invalidate_world();
             s.dirty = true;
-            return;
         }
-        s.update_live();
-        s.mark_input(timestamp);
     }
 
-    pub fn pointer_up(&self, x: f64, y: f64, pressure: f32, timestamp: f64) {
-        self.pointer_drag(x, y, pressure, timestamp);
+    pub fn set_show_grid(&self, on: bool) {
         let mut s = self.lock();
-        let gesture = std::mem::replace(&mut s.gesture, Gesture::None);
-        s.live = None;
-        let id = s.next_id;
-        let element = match gesture {
-            Gesture::Rect { start, current, seed } => {
-                let r = Rect::from_points(start, current);
-                (r.width() > 2.0 && r.height() > 2.0).then(|| {
-                    Element::new(id, Shape::Rect { rect: r, seed, fill: None }, STROKE, 2.0)
-                })
-            }
-            Gesture::Pen { points, simulate } => Some(Element::new(
-                id,
-                Shape::Freehand { points, size: PEN_SIZE, simulate_pressure: simulate },
-                STROKE,
-                PEN_SIZE,
-            )),
-            _ => None,
-        };
-        if let Some(e) = element {
-            s.next_id += 1;
-            s.commit(e);
-        }
+        s.show_grid = on;
         s.dirty = true;
     }
 
-    /// Scroll-wheel / two-finger pan, in points.
+    /// Zoom by `factor` around the centre of the view.
+    pub fn zoom_by(&self, factor: f64) {
+        let (w, h) = self.lock().size;
+        self.magnify(factor, w / 2.0, h / 2.0);
+    }
+
+    /// Back to 100 % around the centre of the view.
+    pub fn zoom_reset(&self) {
+        let mut s = self.lock();
+        let c = Point::new(s.size.0 / 2.0, s.size.1 / 2.0);
+        s.ed.camera.zoom_at(1.0, c);
+        s.dirty = true;
+    }
+
+    /// Scroll-wheel / two-finger / Space-drag pan, in points.
     pub fn scroll(&self, dx: f64, dy: f64) {
         let mut s = self.lock();
-        s.pan += Vec2::new(dx, dy);
+        s.ed.camera.pan += Vec2::new(dx, dy);
         s.dirty = true;
     }
 
     /// Zoom by `factor` keeping the view point (x, y) fixed.
     pub fn magnify(&self, factor: f64, x: f64, y: f64) {
         let mut s = self.lock();
-        let anchor = s.to_world(x, y);
-        s.zoom = (s.zoom * factor).clamp(0.05, 30.0);
-        s.pan = Vec2::new(x - anchor.x * s.zoom, y - anchor.y * s.zoom);
+        let z = s.ed.camera.zoom * factor;
+        s.ed.camera.zoom_at(z, Point::new(x, y));
         s.dirty = true;
     }
 
     pub fn set_view(&self, pan_x: f64, pan_y: f64, zoom: f64) {
         let mut s = self.lock();
-        s.pan = Vec2::new(pan_x, pan_y);
-        s.zoom = zoom;
+        s.ed.camera = editor::Camera { pan: Vec2::new(pan_x, pan_y), zoom };
         s.dirty = true;
     }
 
-    /// Fits the whole document in the view.
+    /// Fits the selection, or every shape, in the view.
     pub fn zoom_to_fit(&self) {
         let mut s = self.lock();
-        let Some(b) = s.doc.bounds() else { return };
-        let b = b.inflate(40.0, 40.0);
-        let (w, h) = s.size;
-        s.zoom = (w / b.width()).min(h / b.height()).clamp(0.05, 30.0);
-        s.pan = Vec2::new(
-            (w - b.width() * s.zoom) / 2.0 - b.x0 * s.zoom,
-            (h - b.height() * s.zoom) / 2.0 - b.y0 * s.zoom,
-        );
+        let size = s.size;
+        s.ed.fit(size);
         s.dirty = true;
-    }
-
-    /// Benchmark helper: adds `count` random rough rectangles.
-    pub fn insert_random_rects(&self, count: u32) -> f64 {
-        let t = Instant::now();
-        let mut s = self.lock();
-        let seed = s.rng.next_u64();
-        let first = s.next_id;
-        let elements = oc_render::random_rects(count as usize, seed, first);
-        s.next_id += count as u64;
-        for e in elements {
-            e.draw(&mut s.world, Affine::IDENTITY);
-            s.doc.elements.push(e);
-        }
-        s.dirty = true;
-        t.elapsed().as_secs_f64() * 1e3
-    }
-
-    pub fn clear(&self) {
-        let mut s = self.lock();
-        s.doc.elements.clear();
-        s.world_dirty = true;
-        s.dirty = true;
-    }
-
-    pub fn element_count(&self) -> u64 {
-        self.lock().doc.elements.len() as u64
-    }
-
-    pub fn prim_count(&self) -> u64 {
-        self.lock().doc.prim_count() as u64
     }
 
     pub fn zoom(&self) -> f64 {
-        self.lock().zoom
+        self.lock().ed.camera.zoom
+    }
+
+    // MARK: Benchmarks and debug
+
+    /// Adds `count` random rectangles as one undo step; returns the time taken in ms.
+    pub fn insert_random_rects(&self, count: u32, look: ShapeLook) -> f64 {
+        let t = Instant::now();
+        let mut s = self.lock();
+        let seed = s.rng.next_u64();
+        let top = s.ed.doc.scene.all().last().map(|e| e.z.clone());
+        let elements = oc_render::random_rects(count as usize, seed, look.into(), top.as_deref());
+        s.ed.insert(elements, "Insert Test Shapes");
+        s.after_edit();
+        t.elapsed().as_secs_f64() * 1e3
+    }
+
+    /// Deletes every shape (undoable).
+    pub fn clear(&self) {
+        let mut s = self.lock();
+        s.ed.clear();
+        s.after_edit();
+        let s = &mut *s;
+        s.renderer.prune(&s.ed.doc.scene);
+    }
+
+    pub fn element_count(&self) -> u64 {
+        self.lock().ed.doc.scene.len_live() as u64
     }
 
     pub fn needs_render(&self) -> bool {
@@ -352,26 +738,28 @@ impl CanvasSession {
     pub fn render(&self, now: f64, target_timestamp: f64) -> FrameReport {
         let t0 = Instant::now();
         let mut s = self.lock();
+        s.save_camera(false);
         if !s.dirty || s.gpu.is_none() {
             return FrameReport::default();
         }
         let s = &mut *s;
-        if s.world_dirty {
-            s.world.reset();
-            for e in &s.doc.elements {
-                e.draw(&mut s.world, Affine::IDENTITY);
-            }
-            s.world_dirty = false;
-        }
-        let view = s.view_transform();
+        let view = Affine::scale(s.scale) * s.ed.camera.affine();
+        let viewport = Rect::new(0.0, 0.0, s.size.0 * s.scale, s.size.1 * s.scale);
         s.frame.reset();
-        s.frame.append(&s.world, Some(view));
-        if let Some(live) = &s.live {
-            live.draw(&mut s.frame, view);
+        if s.show_grid {
+            let dots = theme::dot_grid(view, viewport, s.ed.camera.zoom, s.scale);
+            Painter::fill(&mut s.frame, Affine::IDENTITY, &dots, s.theme.dot());
         }
+        // A little margin so sketchy wobble and arrowheads at the edge are not culled.
+        let margin = 24.0 / s.ed.camera.zoom;
+        let visible = view.inverse().transform_rect_bbox(viewport).inflate(margin, margin);
+        let alpha: HashMap<String, f32> = editor::alpha_overrides(&s.ed);
+        let stats = s.renderer.draw_scene(&mut s.frame, &s.ed.doc.scene, view, visible, s.theme, &s.ed.live, &alpha);
+        s.last_visible = stats.visible;
+        s.draw_overlay();
         let build_ms = t0.elapsed().as_secs_f64() * 1e3;
         let wait = s.wait_for_gpu;
-        let result = s.gpu.as_mut().unwrap().render(&s.frame, BACKGROUND, wait);
+        let result = s.gpu.as_mut().unwrap().render(&s.frame, s.theme.canvas(), wait);
         s.dirty = false;
         match result {
             Ok(f) => {
@@ -381,7 +769,15 @@ impl CanvasSession {
                     let submitted = now + (cpu_ms + f.acquire_ms) / 1e3;
                     s.recorder.latency((submitted - ts) * 1e3, (target_timestamp.max(submitted) - ts) * 1e3);
                 }
-                FrameReport { rendered: true, cpu_ms, acquire_ms: f.acquire_ms, build_ms, gpu_wait_ms: f.gpu_wait_ms, error: None }
+                FrameReport {
+                    rendered: true,
+                    cpu_ms,
+                    acquire_ms: f.acquire_ms,
+                    build_ms,
+                    gpu_wait_ms: f.gpu_wait_ms,
+                    visible: stats.visible as u64,
+                    error: None,
+                }
             }
             Err(e) => {
                 s.dirty = true;
@@ -398,12 +794,27 @@ impl CanvasSession {
         self.lock().recorder = Recorder::default();
     }
 
-    /// Exports the current document to a PNG with the CPU renderer.
+    /// Exports the canvas to a PNG with the CPU renderer, in the current theme.
     pub fn export_png(&self, path: String, scale: f64) -> Result<String, CanvasError> {
-        let doc = self.lock().doc.clone();
         let t = Instant::now();
-        let out = oc_render::export::render_png(&doc, scale, 20.0, BACKGROUND).map_err(CanvasError::Export)?;
+        let mut s = self.lock();
+        let s = &mut *s;
+        let out = oc_render::export::render_png(&s.ed.doc.scene, &mut s.renderer, scale, 20.0, s.theme).map_err(CanvasError::Export)?;
         std::fs::write(&path, &out.png).map_err(|e| CanvasError::Export(e.to_string()))?;
         Ok(format!("{}x{} px in {:.0} ms", out.width, out.height, t.elapsed().as_secs_f64() * 1e3))
+    }
+
+    /// Before quitting: ends any open edit and waits until everything is on disk.
+    pub fn shutdown(&self) {
+        let mut s = self.lock();
+        s.ed.end_continuous_edit();
+        if s.ed.is_dragging() {
+            s.ed.cancel_gesture();
+        }
+        s.after_edit();
+        s.save_camera(true);
+        if let Some(saver) = &s.saver {
+            saver.flush();
+        }
     }
 }

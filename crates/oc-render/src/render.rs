@@ -135,8 +135,8 @@ impl Renderer {
 
     /// Draws the part of `model` inside `visible` (world units) into `frame` with `view`
     /// (world → device). Elements in `hidden` are changing right now (being drawn, moved or
-    /// erased): they stay out of the cached world scene and are drawn on top each frame, those in
-    /// `dimmed` at a third of their opacity.
+    /// erased): they stay out of the cached world scene and are drawn on top each frame.
+    /// `alpha` overrides how opaque some elements are drawn (0 skips them).
     pub fn draw_scene(
         &mut self,
         frame: &mut Scene,
@@ -145,26 +145,36 @@ impl Renderer {
         visible: Rect,
         theme: Theme,
         hidden: &HashSet<String>,
-        dimmed: &HashSet<String>,
+        alpha: &HashMap<String, f32>,
     ) -> DrawStats {
         let idx = model.query(visible);
         let mut stats = DrawStats { visible: idx.len(), ..Default::default() };
         let before = self.cache.len();
-        let alpha = |id: &str| if dimmed.contains(id) { 0.3 } else { 1.0 };
+        let overrides = alpha;
+        let alpha = |id: &str| overrides.get(id).copied().unwrap_or(1.0);
         if idx.len() <= DIRECT_MAX || idx.len() * 2 < model.len_live() {
             for i in idx {
                 let e = model.at(i);
                 let a = alpha(&e.id);
-                self.draw_element(frame, view, e, theme, a);
+                if a > 0.0 {
+                    self.draw_element(frame, view, e, theme, a);
+                }
             }
         } else {
             let mut hidden_sorted: Vec<String> = hidden.iter().cloned().collect();
+            hidden_sorted.sort();
+            // Shapes drawn with an alpha override are drawn per frame too.
+            for id in overrides.keys() {
+                if !hidden.contains(id) {
+                    hidden_sorted.push(id.clone());
+                }
+            }
             hidden_sorted.sort();
             if !self.world_valid || self.world_theme != theme || self.world_hidden != hidden_sorted {
                 let mut world = std::mem::take(&mut self.world);
                 world.reset();
                 for e in model.live() {
-                    if !hidden.contains(&e.id) {
+                    if hidden_sorted.binary_search(&e.id).is_err() {
                         self.draw_element(&mut world, Affine::IDENTITY, e, theme, 1.0);
                     }
                 }
@@ -176,10 +186,12 @@ impl Renderer {
             }
             frame.append(&self.world, Some(view));
             stats.drew_world = true;
-            for id in hidden {
+            for id in &self.world_hidden.clone() {
                 if let Some(e) = model.get(id).filter(|e| !e.is_deleted) {
                     let a = alpha(id);
-                    self.draw_element(frame, view, e, theme, a);
+                    if a > 0.0 {
+                        self.draw_element(frame, view, e, theme, a);
+                    }
                 }
             }
         }

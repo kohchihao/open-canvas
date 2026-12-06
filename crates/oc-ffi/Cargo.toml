@@ -15,6 +15,8 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
+oc-model = { path = "../oc-model" }
+oc-store = { path = "../oc-store" }
 oc-render = { path = "../oc-render" }
 uniffi = { workspace = true, features = ["cli"] }
 log = { workspace = true }

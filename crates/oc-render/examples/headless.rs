@@ -9,7 +9,7 @@
 
 use std::time::Instant;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use oc_model::{Element, FillStyle, Kind, Look, Scene as Model, StrokeStyle, Style, TextAlign, zindex};
 use oc_render::kurbo::{Affine, Rect, Vec2};
@@ -74,6 +74,7 @@ fn main() {
         let bounds = model.bounds().unwrap();
         let fit = (1440.0 / bounds.width()).min(900.0 / bounds.height());
         let none = HashSet::new();
+        let no_alpha = HashMap::new();
         for (label, zoom) in [("fit (all visible)", fit), ("100% zoom", 1.0)] {
             let mut frame = Scene::new();
             let mut cpu = Vec::new();
@@ -92,7 +93,7 @@ fn main() {
                 let dots = theme::dot_grid(xf, viewport, zoom, 2.0);
                 oc_render::Painter::fill(&mut frame, Affine::IDENTITY, &dots, Theme::Light.dot());
                 let visible = xf.inverse().transform_rect_bbox(viewport);
-                stats = r.draw_scene(&mut frame, &model, xf, visible, Theme::Light, &none, &none);
+                stats = r.draw_scene(&mut frame, &model, xf, visible, Theme::Light, &none, &no_alpha);
                 renderer
                     .render_to_texture(&dev.device, &dev.queue, &frame, &view, &RenderParams {
                         base_color: Theme::Light.canvas(), width: W, height: H, antialiasing_method: AaConfig::Area,

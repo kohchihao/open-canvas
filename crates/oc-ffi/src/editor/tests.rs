@@ -1,0 +1,288 @@
+use super::*;
+
+fn ed() -> Editor {
+    Editor::new(Scene::default())
+}
+
+fn drag(e: &mut Editor, from: (f64, f64), to: (f64, f64), shift: bool) {
+    e.pointer_down(Point::new(from.0, from.1), shift, 0.5, false);
+    let steps = 4;
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
+        e.pointer_drag(Point::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t), shift, 0.5);
+    }
+    e.pointer_up(Point::new(to.0, to.1), shift, 0.5);
+}
+
+fn rect(e: &mut Editor, x: f64, y: f64, w: f64, h: f64) -> String {
+    e.set_tool(Tool::Rectangle);
+    drag(e, (x, y), (x + w, y + h), false);
+    e.selection[0].clone()
+}
+
+fn live(e: &Editor) -> usize {
+    e.doc.scene.len_live()
+}
+
+#[test]
+fn draw_rectangle_selects_it_and_returns_to_select() {
+    let mut e = ed();
+    let id = rect(&mut e, 10.0, 20.0, 100.0, 50.0);
+    let r = e.doc.scene.get(&id).unwrap();
+    assert_eq!((r.x, r.y, r.width, r.height), (10.0, 20.0, 100.0, 50.0));
+    assert_eq!(e.tool, Tool::Select);
+    assert_eq!(e.selection, vec![id]);
+    assert_eq!(e.doc.undo_label(), Some("Draw Rectangle"));
+    assert_eq!(e.saved.len(), 1);
+    e.undo();
+    assert_eq!(live(&e), 0);
+    assert!(e.selection.is_empty());
+}
+
+#[test]
+fn a_click_with_a_shape_tool_draws_nothing() {
+    let mut e = ed();
+    e.set_tool(Tool::Ellipse);
+    drag(&mut e, (10.0, 10.0), (11.0, 11.0), false);
+    assert_eq!(live(&e), 0);
+    assert_eq!(e.tool, Tool::Ellipse);
+    assert!(e.doc.undo_label().is_none());
+}
+
+#[test]
+fn shift_draws_squares_and_45_degree_lines() {
+    let mut e = ed();
+    e.set_tool(Tool::Rectangle);
+    drag(&mut e, (0.0, 0.0), (100.0, 40.0), true);
+    let r = e.selected()[0].clone();
+    assert_eq!((r.width, r.height), (100.0, 100.0));
+    e.set_tool(Tool::Line);
+    drag(&mut e, (0.0, 0.0), (100.0, 90.0), true);
+    let l = e.selected()[0].clone();
+    assert!((l.width - l.height).abs() < 1e-6, "{} {}", l.width, l.height);
+}
+
+#[test]
+fn drag_moves_selection_as_one_undo_step() {
+    let mut e = ed();
+    let id = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    e.pointer_down(Point::new(25.0, 0.0), false, 0.5, false);
+    for i in 1..=10 {
+        e.pointer_drag(Point::new(25.0 + i as f64 * 3.0, i as f64 * 2.0), false, 0.5);
+    }
+    e.pointer_up(Point::new(55.0, 20.0), false, 0.5);
+    let r = e.doc.scene.get(&id).unwrap();
+    assert_eq!((r.x, r.y), (30.0, 20.0));
+    assert_eq!(e.doc.undo_label(), Some("Move"));
+    e.undo();
+    let r = e.doc.scene.get(&id).unwrap();
+    assert_eq!((r.x, r.y), (0.0, 0.0));
+    assert_eq!(e.doc.undo_label(), Some("Draw Rectangle"));
+}
+
+#[test]
+fn click_selects_shift_click_toggles_marquee_selects() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 50.0, 50.0);
+    let b = rect(&mut e, 100.0, 0.0, 50.0, 50.0);
+    let c = rect(&mut e, 300.0, 300.0, 50.0, 50.0);
+    // Click empty canvas clears.
+    drag(&mut e, (200.0, 200.0), (200.0, 200.0), false);
+    assert!(e.selection.is_empty());
+    // Click an edge selects.
+    drag(&mut e, (25.0, 0.0), (25.0, 0.0), false);
+    assert_eq!(e.selection, vec![a.clone()]);
+    drag(&mut e, (125.0, 0.0), (125.0, 0.0), true);
+    assert_eq!(e.selection, vec![a.clone(), b.clone()]);
+    drag(&mut e, (25.0, 0.0), (25.0, 0.0), true);
+    assert_eq!(e.selection, vec![b.clone()]);
+    // Marquee around a and b only.
+    drag(&mut e, (-10.0, -10.0), (160.0, 60.0), false);
+    let mut sel = e.selection.clone();
+    sel.sort();
+    let mut want = vec![a, b];
+    want.sort();
+    assert_eq!(sel, want);
+    assert!(!e.selection.contains(&c));
+}
+
+#[test]
+fn resize_from_corner_and_keep_proportions() {
+    let mut e = ed();
+    let id = rect(&mut e, 0.0, 0.0, 100.0, 50.0);
+    let se = e.handles().into_iter().find(|(h, _)| *h == Handle::SE).unwrap().1;
+    drag(&mut e, (se.x, se.y), (se.x + 100.0, se.y + 10.0), false);
+    let r = e.doc.scene.get(&id).unwrap().clone();
+    assert!((r.width - 200.0).abs() < 0.5 && (r.height - 60.0).abs() < 0.5, "{r:?}");
+    assert!(r.x.abs() < 1e-6 && r.y.abs() < 1e-6);
+    assert_eq!(e.doc.undo_label(), Some("Resize"));
+    let se = e.handles().into_iter().find(|(h, _)| *h == Handle::SE).unwrap().1;
+    drag(&mut e, (se.x, se.y), (se.x + 200.0, se.y), true);
+    let r = e.doc.scene.get(&id).unwrap();
+    assert!((r.width / r.height - 200.0 / 60.0).abs() < 0.01, "{} {}", r.width, r.height);
+}
+
+#[test]
+fn rotate_handle_turns_shape_and_shift_snaps() {
+    let mut e = ed();
+    let id = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let rh = e.handles().into_iter().find(|(h, _)| *h == Handle::Rotate).unwrap().1;
+    // Drag the handle from straight above the centre to straight right of it: 90°.
+    drag(&mut e, (rh.x, rh.y), (50.0 + 200.0, 50.0 + 3.0), true);
+    let r = e.doc.scene.get(&id).unwrap();
+    assert!((r.angle - PI / 2.0).abs() < 1e-9, "{}", r.angle);
+    assert_eq!((r.x, r.y), (0.0, 0.0));
+}
+
+#[test]
+fn eraser_deletes_what_it_touches_in_one_step() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 50.0, 50.0);
+    let b = rect(&mut e, 100.0, 0.0, 50.0, 50.0);
+    let c = rect(&mut e, 0.0, 200.0, 50.0, 50.0);
+    e.set_tool(Tool::Eraser);
+    e.pointer_down(Point::new(-20.0, 25.0), false, 0.5, false);
+    e.pointer_drag(Point::new(170.0, 25.0), false, 0.5);
+    assert_eq!(e.erasing.len(), 2);
+    assert_eq!(live(&e), 3, "nothing deleted until the drag ends");
+    e.pointer_up(Point::new(170.0, 25.0), false, 0.5);
+    assert!(e.doc.scene.get(&a).unwrap().is_deleted && e.doc.scene.get(&b).unwrap().is_deleted);
+    assert!(!e.doc.scene.get(&c).unwrap().is_deleted);
+    assert_eq!(e.doc.undo_label(), Some("Erase"));
+    e.undo();
+    assert_eq!(live(&e), 3);
+}
+
+#[test]
+fn duplicate_copy_paste_make_new_shapes_on_top() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 50.0, 50.0);
+    e.duplicate();
+    assert_eq!(live(&e), 2);
+    let d = e.selection[0].clone();
+    assert_ne!(d, a);
+    let (ea, ed_) = (e.doc.scene.get(&a).unwrap().clone(), e.doc.scene.get(&d).unwrap().clone());
+    assert!(ed_.z > ea.z);
+    assert_eq!((ed_.x, ed_.y), (16.0, 16.0));
+    e.set_selection(vec![a.clone()]);
+    assert_eq!(e.copy(), 1);
+    e.paste();
+    e.paste();
+    assert_eq!(live(&e), 4);
+    let p = e.selected()[0].clone();
+    assert_eq!((p.x, p.y), (32.0, 32.0));
+    e.cut();
+    assert_eq!(live(&e), 3);
+    assert_eq!(e.doc.undo_label(), Some("Cut"));
+}
+
+#[test]
+fn nudge_and_delete() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 50.0, 50.0);
+    e.nudge(1.0, 0.0);
+    e.nudge(0.0, 10.0);
+    let r = e.doc.scene.get(&a).unwrap();
+    assert_eq!((r.x, r.y), (1.0, 10.0));
+    e.select_all();
+    e.delete_selection();
+    assert_eq!(live(&e), 0);
+    assert_eq!(e.doc.undo_label(), Some("Delete"));
+}
+
+#[test]
+fn style_changes_apply_to_selection_and_new_shapes() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 50.0, 50.0);
+    e.apply_style("Change Stroke", |s| s.stroke = "#5a63d8".into());
+    assert_eq!(e.doc.scene.get(&a).unwrap().style.stroke, "#5a63d8");
+    assert_eq!(e.doc.undo_label(), Some("Change Stroke"));
+    // A slider drag is one undo step.
+    e.begin_continuous();
+    for i in 0..10 {
+        let v = 1.0 - i as f64 * 0.05;
+        e.apply_style("Change Opacity", move |s| s.opacity = v);
+    }
+    e.end_continuous_edit();
+    assert_eq!(e.doc.undo_label(), Some("Change Opacity"));
+    e.undo();
+    assert_eq!(e.doc.scene.get(&a).unwrap().style.opacity, 1.0);
+    assert_eq!(e.doc.undo_label(), Some("Change Stroke"));
+    let b = rect(&mut e, 100.0, 0.0, 50.0, 50.0);
+    assert_eq!(e.doc.scene.get(&b).unwrap().style.stroke, "#5a63d8", "new shapes use the last-used style");
+}
+
+#[test]
+fn pen_stays_on_pen_and_collects_points() {
+    let mut e = ed();
+    e.set_tool(Tool::Pen);
+    drag(&mut e, (0.0, 0.0), (40.0, 20.0), false);
+    assert_eq!(e.tool, Tool::Pen);
+    let d = e.doc.scene.live().next().unwrap().clone();
+    let Kind::Freedraw { points, simulate_pressure } = &d.kind else { panic!() };
+    assert!(points.len() >= 4 && *simulate_pressure);
+    assert_eq!((d.x, d.y, d.width, d.height), (0.0, 0.0, 40.0, 20.0));
+    assert_eq!(e.doc.undo_label(), Some("Draw"));
+}
+
+#[test]
+fn text_commit_creates_edits_and_deletes() {
+    let mut e = ed();
+    e.set_tool(Tool::Text);
+    let t = e.begin_text(None, Point::new(100.0, 100.0), false).unwrap();
+    assert!(t.is_new);
+    let id = e.commit_text("Hello").unwrap();
+    let el = e.doc.scene.get(&id).unwrap().clone();
+    assert!(el.width > 20.0 && el.height > 20.0);
+    assert_eq!(e.doc.undo_label(), Some("Add Text"));
+    assert_eq!(e.tool, Tool::Select);
+    let t = e.begin_text(Some(id.clone()), Point::ZERO, false).unwrap();
+    assert_eq!(t.text, "Hello");
+    e.commit_text("Hello there\n");
+    let Kind::Text { text, .. } = &e.doc.scene.get(&id).unwrap().kind else { panic!() };
+    assert_eq!(text, "Hello there");
+    assert_eq!(e.doc.undo_label(), Some("Edit Text"));
+    e.begin_text(Some(id.clone()), Point::ZERO, false);
+    assert!(e.commit_text("  ").is_none());
+    assert!(e.doc.scene.get(&id).unwrap().is_deleted);
+    // An abandoned new text leaves nothing behind.
+    e.begin_text(None, Point::new(0.0, 0.0), false);
+    e.commit_text("");
+    assert_eq!(live(&e), 0);
+}
+
+#[test]
+fn text_in_a_shape_is_centred_on_it() {
+    let mut e = ed();
+    rect(&mut e, 0.0, 0.0, 200.0, 100.0);
+    let t = e.begin_text(None, Point::new(100.0, 50.0), true).unwrap();
+    assert!(t.centered);
+    let id = e.commit_text("Hi").unwrap();
+    let c = e.doc.scene.get(&id).unwrap().center();
+    assert!((c.x - 100.0).abs() < 0.01 && (c.y - 50.0).abs() < 0.01, "{c:?}");
+}
+
+#[test]
+fn camera_maps_points_and_zooms_about_anchor() {
+    let mut e = ed();
+    e.camera.zoom_at(2.0, Point::new(100.0, 100.0));
+    assert_eq!(e.camera.to_world(Point::new(100.0, 100.0)), Point::new(100.0, 100.0));
+    assert_eq!(e.camera.to_screen(Point::new(110.0, 100.0)), Point::new(120.0, 100.0));
+    // Drawing at 2x zoom lands in world units.
+    let id = rect(&mut e, 100.0, 100.0, 40.0, 20.0);
+    let r = e.doc.scene.get(&id).unwrap();
+    assert_eq!((r.x, r.y, r.width, r.height), (100.0, 100.0, 20.0, 10.0));
+}
+
+#[test]
+fn line_endpoints_drag() {
+    let mut e = ed();
+    e.set_tool(Tool::Arrow);
+    drag(&mut e, (0.0, 0.0), (100.0, 0.0), false);
+    let id = e.selection[0].clone();
+    let end = e.handles().into_iter().find(|(h, _)| *h == Handle::End).unwrap().1;
+    drag(&mut e, (end.x, end.y), (100.0, 100.0), false);
+    let l = e.doc.scene.get(&id).unwrap();
+    assert_eq!((l.x, l.y, l.width, l.height), (0.0, 0.0, 100.0, 100.0));
+    assert_eq!(e.doc.undo_label(), Some("Edit Line"));
+}
