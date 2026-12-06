@@ -1,0 +1,15 @@
+[package]
+name = "oc-store"
+description = "OpenCanvas local store: SQLite (WAL) with forward-only migrations and a background saver."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oc-model = { path = "../oc-model" }
+# macOS ships SQLite, so link the system library instead of compiling a copy.
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
