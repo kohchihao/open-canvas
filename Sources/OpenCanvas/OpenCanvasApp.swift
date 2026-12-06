@@ -53,6 +53,12 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!model.editingText && model.state.redoLabel == nil)
         }
+        CommandGroup(replacing: .newItem) {
+            Button("New Canvas") { model.newCanvas() }
+                .keyboardShortcut("n")
+            Button("New Space") { model.newSpace() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+        }
         CommandGroup(replacing: .importExport) {
             Button("Export as PNG…") { model.exportPNGWithPanel() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
@@ -87,8 +93,16 @@ struct EditorCommands: Commands {
             Divider()
             Toggle("Show Grid", isOn: Binding(get: { model.showGrid }, set: { model.showGrid = $0 }))
                 .keyboardShortcut("'")
+            Button(model.showSidebar ? "Hide Sidebar" : "Show Sidebar") { model.showSidebar.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
             Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .control])
+            Menu("Go to Space") {
+                ForEach(Array(model.spaces.prefix(9).enumerated()), id: \.element.id) { i, s in
+                    Button(s.name) { model.openSpace(at: i) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .control)
+                }
+            }
             Divider()
         }
         CommandMenu("Debug") {

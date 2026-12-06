@@ -37,6 +37,14 @@ struct EditorView: View {
                 .ignoresSafeArea()
                 .accessibilityLabel("Canvas")
             HStack(spacing: 0) {
+                if model.showSidebar {
+                    SidebarView(model: model)
+                        .frame(width: Space.panelWidth)
+                        .padding([.top, .bottom, .leading], Space.panelInset)
+                        .ignoresSafeArea(.container, edges: .top)
+                        .transition(.move(edge: .leading))
+                        .zIndex(1)
+                }
                 canvasColumn(p)
                 if model.showInspector {
                     InspectorView(model: model)
@@ -49,6 +57,7 @@ struct EditorView: View {
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: model.showInspector)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: model.showSidebar)
         .navigationTitle(model.title.canvas)  // for the Window menu; drawn by the toolbar row
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -108,9 +117,20 @@ struct ToolbarRow: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            // No sidebar in M1: the row starts after the traffic lights (none in full screen).
-            if !model.fullScreen {
-                Color.clear.frame(width: Space.trafficLights)
+            // With the sidebar hidden the row starts after the traffic lights (none in full
+            // screen), with a Show Sidebar button.
+            if !model.showSidebar {
+                if !model.fullScreen {
+                    Color.clear.frame(width: Space.trafficLights)
+                }
+                CapsuleButton(label: "Show Sidebar", help: "Show the sidebar (⌃⌘S)", selected: false, accent: .clear,
+                              palette: palette) {
+                    model.showSidebar = true
+                } content: {
+                    Image(systemName: "sidebar.left").font(.system(size: 15))
+                }
+                .padding(Space.xs)
+                .floating(RoundedRectangle(cornerRadius: 20, style: .continuous), palette)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.title.canvas)

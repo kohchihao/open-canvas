@@ -151,6 +151,9 @@ extension CanvasModel {
         func check(_ ok: Bool, _ what: String) {
             log.append("\(ok ? "PASS" : "FAIL")  \(what)")
         }
+        // The drawing part uses M1's layout: no sidebar (it is checked at the end).
+        showSidebar = false
+        await pause(700)
         let start = session.elementCount()
 
         // The toolbar row sits in the window's title area: a click there must reach the tools.
@@ -275,6 +278,26 @@ extension CanvasModel {
 
         export(dir, "selftest")
         log.append("shapes \(session.elementCount())")
+
+        // M2: the sidebar, canvases and Spaces.
+        showSidebar = true
+        await pause(1200)  // after the slide-in
+        check(reachesContent(CGPoint(x: Space.panelInset + Space.panelWidth - Space.s - 14, y: Space.panelInset + 22)),
+              "Hide Sidebar takes clicks")
+        let first = canvasId, shapes = session.elementCount()
+        newCanvas()
+        check(canvasId != first && session.elementCount() == 0 && canvases.count == 2, "New Canvas opens an empty canvas, listed in the sidebar")
+        renameCanvas(canvasId, "Second")
+        check(title.canvas == "Second" && canvases.contains { $0.name == "Second" }, "renaming a canvas updates the title and the list")
+        openCanvas(first)
+        check(canvasId == first && session.elementCount() == shapes, "switching back shows the first canvas's shapes")
+        newSpace()
+        check(spaces.count == 2 && spaceId != spaces[0].id && session.elementCount() == 0 && canvases.count == 1,
+              "New Space opens with one empty canvas")
+        openSpace(at: 0)
+        check(canvasId == first && session.elementCount() == shapes, "⌃1 goes back to the first Space and its last canvas")
+        await pause(300)
+        export(dir, "sidebar")
         let report = log.joined(separator: "\n") + "\n"
         try? report.write(toFile: "\(dir)/selftest.txt", atomically: true, encoding: .utf8)
         print(report)

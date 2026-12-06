@@ -19,6 +19,12 @@ final class CanvasModel {
     var zoom = 1.0
     var dark = false
     var showInspector = true
+    var showSidebar = true
+    /// The library as the sidebar shows it (see Library.swift).
+    var spaces: [SpaceRecord] = []
+    var canvases: [CanvasRecord] = []
+    var spaceId = ""
+    var canvasId = ""
     /// The window is in full screen: no traffic lights, and no window toolbar (macOS would draw
     /// its full-screen toolbar as an opaque strip over the toolbar row).
     var fullScreen = false
@@ -72,6 +78,7 @@ final class CanvasModel {
         self.state = session.state()
         self.title = session.title()
         self.zoom = session.zoom()
+        reloadLibrary()
     }
 
     // MARK: Editor state
