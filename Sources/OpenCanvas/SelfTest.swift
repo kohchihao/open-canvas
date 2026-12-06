@@ -1,0 +1,186 @@
+import AppKit
+import OpenCanvasCore
+
+/// `--selftest <dir>`: drives the real canvas view with synthetic mouse and key events (every
+/// tool, text typing, styles, eraser, undo), exports the result in light and dark, writes a
+/// report and quits, saving through the normal shutdown path.
+/// `--selftest-verify <dir>`: run after a relaunch on the same store; reports what came back.
+extension CanvasModel {
+    func startSelfTestIfRequested() {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--selftest"), args.count > i + 1 {
+            let dir = args[i + 1]
+            Task { await runSelfTest(dir: dir) }
+        } else if let i = args.firstIndex(of: "--selftest-verify"), args.count > i + 1 {
+            let dir = args[i + 1]
+            Task { await verifySelfTest(dir: dir) }
+        }
+    }
+
+    private func pause(_ ms: Int = 60) async {
+        try? await Task.sleep(for: .milliseconds(ms))
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, shift: Bool = false) -> NSEvent? {
+        guard let view = canvasView, let window = view.window else { return nil }
+        return NSEvent.mouseEvent(
+            with: type, location: view.convert(p, to: nil), modifierFlags: shift ? [.shift] : [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: clicks, pressure: 1)
+    }
+
+    private func drag(_ points: [CGPoint], shift: Bool = false) async {
+        guard let view = canvasView, let first = points.first, let last = points.last else { return }
+        if let e = mouse(.leftMouseDown, first, shift: shift) { view.mouseDown(with: e) }
+        for p in points.dropFirst() {
+            // Interpolate so moves arrive like real input.
+            if let e = mouse(.leftMouseDragged, p, shift: shift) { view.mouseDragged(with: e) }
+            await pause(8)
+        }
+        if let e = mouse(.leftMouseUp, last, shift: shift) { view.mouseUp(with: e) }
+        await pause()
+    }
+
+    private func line(_ a: CGPoint, _ b: CGPoint, steps: Int = 8) -> [CGPoint] {
+        (0...steps).map { i in
+            let t = CGFloat(i) / CGFloat(steps)
+            return CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+        }
+    }
+
+    private func click(_ p: CGPoint, clicks: Int = 1) async {
+        guard let view = canvasView else { return }
+        if let e = mouse(.leftMouseDown, p, clicks: clicks) { view.mouseDown(with: e) }
+        if let e = mouse(.leftMouseUp, p, clicks: clicks) { view.mouseUp(with: e) }
+        await pause()
+    }
+
+    private func type(_ text: String) async {
+        guard let responder = canvasView?.window?.firstResponder as? NSTextView else {
+            note("selftest: no text view to type into")
+            return
+        }
+        responder.insertText(text, replacementRange: responder.selectedRange())
+        await pause()
+    }
+
+    private func key(_ code: UInt16, _ chars: String) async {
+        guard let window = canvasView?.window,
+              let e = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                isARepeat: false, keyCode: code)
+        else { return }
+        window.firstResponder?.keyDown(with: e)
+        await pause()
+    }
+
+    private func export(_ dir: String, _ name: String) {
+        for dark in [false, true] {
+            session.setDark(dark: dark)
+            let path = "\(dir)/\(name)-\(dark ? "dark" : "light").png"
+            _ = try? session.exportPng(path: path, scale: 2)
+        }
+        session.setDark(dark: self.dark)
+    }
+
+    func runSelfTest(dir: String) async {
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        await pause(800)
+        var log: [String] = []
+        func check(_ ok: Bool, _ what: String) {
+            log.append("\(ok ? "PASS" : "FAIL")  \(what)")
+        }
+        let start = session.elementCount()
+
+        tool = .rectangle
+        await drag(line(CGPoint(x: 160, y: 200), CGPoint(x: 360, y: 320)))
+        check(session.elementCount() == start + 1 && tool == .select && state.selectionCount == 1, "rectangle drawn, selected, back to Select")
+        tool = .ellipse
+        await drag(line(CGPoint(x: 520, y: 200), CGPoint(x: 700, y: 320)))
+        tool = .diamond
+        await drag(line(CGPoint(x: 340, y: 420), CGPoint(x: 520, y: 540)))
+        tool = .arrow
+        await drag(line(CGPoint(x: 370, y: 260), CGPoint(x: 510, y: 260)))
+        tool = .line
+        await drag(line(CGPoint(x: 430, y: 330), CGPoint(x: 430, y: 410)))
+        tool = .pen
+        await drag((0...30).map { i in
+            let t = CGFloat(i) / 30
+            return CGPoint(x: 600 + t * 160, y: 470 + sin(t * 9) * 24)
+        })
+        check(session.elementCount() == start + 6 && tool == .pen, "ellipse, diamond, arrow, line, pen drawn; pen stays on")
+
+        // Text inside the rectangle (Text tool on a shape centres the text on it).
+        tool = .text
+        await click(CGPoint(x: 260, y: 260))
+        check(editingText, "text tool opens a text view")
+        await type("Client")
+        await key(53, "\u{1b}")
+        check(!editingText && session.elementCount() == start + 7, "Escape commits the text")
+        // Double-click empty canvas with Select starts a free text.
+        tool = .select
+        await click(CGPoint(x: 160, y: 600), clicks: 2)
+        await type("Notes for later")
+        await click(CGPoint(x: 800, y: 650))
+        check(session.elementCount() == start + 8, "double-click adds a text, a click outside commits it")
+        await click(CGPoint(x: 610, y: 260), clicks: 2)
+        await type("Server")
+        await key(53, "\u{1b}")
+
+        // Style the rectangle: click its edge, hachure fill in sand, indigo stroke.
+        await click(CGPoint(x: 160, y: 230))
+        check(state.selectionCount == 1, "click selects a shape")
+        perform { session.setFillColor(hex: "#f6e2a4") }
+        perform { session.setFillStyle(fill: .hachure) }
+        perform { session.setStrokeColor(hex: "#5a63d8") }
+        check(state.fillStyle == .hachure && state.stroke == "#5a63d8", "inspector changes apply to the selection")
+        // Sketchy ellipse with a mint solid fill, moved a bit to the right.
+        await click(CGPoint(x: 610, y: 200))
+        perform { session.setLook(look: .sketchy) }
+        perform { session.setFillColor(hex: "#d4ecdd") }
+        await drag(line(CGPoint(x: 673.6, y: 217.6), CGPoint(x: 713.6, y: 217.6)))
+        check(state.undoLabel == "Move", "dragging a shape moves it (undo label \(state.undoLabel ?? "-"))")
+        // Dashed diamond.
+        await click(CGPoint(x: 430, y: 420))
+        perform { session.setDash(dash: .dashed) }
+        // Eraser over the vertical line, then undo and redo it.
+        tool = .eraser
+        let before = session.elementCount()
+        await drag(line(CGPoint(x: 400, y: 370), CGPoint(x: 460, y: 370)))
+        check(session.elementCount() == before - 1, "eraser deletes the line")
+        undo()
+        check(session.elementCount() == before, "undo brings it back")
+        redo()
+        check(session.elementCount() == before - 1, "redo erases it again")
+        tool = .select
+        // Duplicate the diamond with ⌘D and nudge the copy.
+        await click(CGPoint(x: 430, y: 420))
+        perform { session.duplicate() }
+        await key(124, "")
+        check(session.elementCount() == before, "duplicate adds a copy")
+        perform { _ = session.undo() }
+        perform { _ = session.undo() }
+        check(session.elementCount() == before - 1, "undo removes the copy")
+        perform { session.escape() }
+
+        export(dir, "selftest")
+        log.append("shapes \(session.elementCount())")
+        let report = log.joined(separator: "\n") + "\n"
+        try? report.write(toFile: "\(dir)/selftest.txt", atomically: true, encoding: .utf8)
+        print(report)
+        await pause(300)
+        NSApp.terminate(nil)
+    }
+
+    func verifySelfTest(dir: String) async {
+        await pause(800)
+        export(dir, "reopened")
+        let line = "reopened: \(session.elementCount()) shapes, zoom \(Int(session.zoom() * 100))%\n"
+        let path = "\(dir)/selftest.txt"
+        let old = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        try? (old + line).write(toFile: path, atomically: true, encoding: .utf8)
+        print(line)
+        NSApp.terminate(nil)
+    }
+}
