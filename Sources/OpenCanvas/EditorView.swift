@@ -168,7 +168,8 @@ struct ToolbarRow: View {
                     .lineLimit(1)
                     .foregroundStyle(palette.secondary)
             }
-            .frame(minWidth: 40, maxWidth: Space.titleWidth, alignment: .leading)
+            // Gives way first when the window is narrow: the canvas name is also in the sidebar.
+            .frame(minWidth: 0, maxWidth: Space.titleWidth, alignment: .leading)
             .accessibilityElement(children: .combine)
             Spacer(minLength: Space.s)
             ToolCapsule(model: model, palette: palette)

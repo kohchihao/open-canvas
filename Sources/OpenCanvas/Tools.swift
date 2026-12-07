@@ -1,8 +1,7 @@
 import OpenCanvasCore
 import SwiftUI
 
-/// One slot of the tool capsule, in the mockup's order: a working tool, or one that is shown
-/// but not built yet (Sticky Note N, Image I).
+/// One slot of the tool capsule, in the mockup's order (Frame added after Image).
 enum ToolSlot: Hashable {
     case tool(Tool)
     case soon(name: String, key: Character, icon: String)
@@ -14,6 +13,7 @@ enum ToolSlot: Hashable {
         .tool(.pen), .tool(.text),
         .tool(.sticky),
         .image,
+        .tool(.frame),
         .tool(.eraser),
     ]
 
@@ -106,7 +106,7 @@ extension Tool {
         case .select: "Select and move shapes (\(k))"
         case .text: "Add text (\(k))"
         case .sticky: "Add a sticky note (\(k))"
-        case .frame: "Draw a frame that holds the shapes inside it (\(k))"
+        case .frame: "Draw a frame (\(k))"
         case .eraser: "Erase shapes by dragging over them (\(k))"
         default: "Draw with the \(name.lowercased()) tool (\(k))"
         }
