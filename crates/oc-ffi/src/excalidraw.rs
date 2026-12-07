@@ -136,6 +136,20 @@ fn unwrap_png_payload(t: &str) -> Option<String> {
     String::from_utf8(data).ok()
 }
 
+/// Re-measures a text in Inter, keeping the side it is aligned to.
+fn remeasure(e: &mut Element) {
+    if let Kind::Text { text, font_size, align } = &e.kind {
+        let t = text::layout(text, *font_size, *align);
+        match align {
+            TextAlign::Center => e.x += (e.width - t.width) / 2.0,
+            TextAlign::Right => e.x += e.width - t.width,
+            TextAlign::Left => {}
+        }
+        e.width = t.width;
+        e.height = t.height;
+    }
+}
+
 fn convert(root: &Value) -> Imported {
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut skip = |what: &str| *skipped.entry(what.to_string()).or_default() += 1;
@@ -200,7 +214,14 @@ fn convert(root: &Value) -> Imported {
             "ellipse" => Kind::Ellipse,
             "diamond" => Kind::Diamond,
             "frame" | "magicframe" => Kind::Frame { name: s(v, "name").unwrap_or("Frame").to_string() },
-            "line" => Kind::Line { points: points(v) },
+            // Excalidraw+ sticky notes: their words come in a text bound to them (below).
+            "stickynote" => Kind::Sticky { text: String::new(), font_size: geom::STICKY_FONT_SIZE },
+            "line" => {
+                if v.get("polygon").and_then(Value::as_bool).unwrap_or(false) && !is_transparent(bg) {
+                    skip("filled shapes drawn with the line tool (kept as outlines)");
+                }
+                Kind::Line { points: points(v) }
+            }
             "arrow" => {
                 let start = v.get("startArrowhead").is_some_and(|h| !h.is_null());
                 let end = v.get("endArrowhead").is_some_and(|h| !h.is_null());
@@ -269,6 +290,13 @@ fn convert(root: &Value) -> Imported {
         if ty == "arrow" && v.get("elbowed").and_then(Value::as_bool).unwrap_or(false) {
             e.style.arrow_type = ArrowType::Elbow;
         }
+        if matches!(e.kind, Kind::Sticky { .. }) {
+            e.style.fill_style = FillStyle::Solid;
+            e.style.look = Look::Clean;
+            if e.style.fill_style == FillStyle::Solid && is_transparent(bg) {
+                e.style.fill = geom::STICKY_FILL.into();
+            }
+        }
         if matches!(e.kind, Kind::Frame { .. }) {
             frames.insert(e.id.clone());
             e.style.fill_style = FillStyle::None;
@@ -305,17 +333,7 @@ fn convert(root: &Value) -> Imported {
             contained.push((e, c.to_string()));
             continue;
         }
-        if let Kind::Text { text, font_size, align } = &e.kind {
-            // Re-measure in Inter, keeping the side the text is aligned to.
-            let t = text::layout(text, *font_size, *align);
-            match align {
-                TextAlign::Center => e.x += (e.width - t.width) / 2.0,
-                TextAlign::Right => e.x += e.width - t.width,
-                TextAlign::Left => {}
-            }
-            e.width = t.width;
-            e.height = t.height;
-        }
+        remeasure(&mut e);
         out.push(e);
     }
 
@@ -323,9 +341,17 @@ fn convert(root: &Value) -> Imported {
     let index: HashMap<String, usize> = out.iter().enumerate().map(|(i, e)| (e.id.clone(), i)).collect();
     for (mut t, container) in contained {
         let Some(&ci) = index.get(&container) else {
+            remeasure(&mut t);
             out.push(t);
             continue;
         };
+        // A sticky note's words go into the note itself.
+        if let (Kind::Sticky { text: words, font_size }, Kind::Text { text, font_size: size, .. }) = (&mut out[ci].kind, &t.kind) {
+            *words = text.clone();
+            *font_size = *size;
+            out[ci].style.stroke = t.style.stroke.clone();
+            continue;
+        }
         if let Kind::Text { text, font_size, align } = &mut t.kind {
             *align = TextAlign::Center;
             let l = text::layout(text, *font_size, TextAlign::Center);
@@ -757,5 +783,75 @@ mod tests {
         let svg = format!("<svg><metadata>{}</metadata></svg>", svg_payload(&doc));
         let back = import(svg.as_bytes()).unwrap();
         assert_eq!(back.elements.len(), shapes.len());
+    }
+
+    /// `OC_EXCALIDRAW_FILES=a.excalidraw:b.png cargo test -p oc-ffi real_excalidraw -- --nocapture`
+    /// runs real files through the importer (read only).
+    #[test]
+    fn real_excalidraw_files() {
+        let Ok(paths) = std::env::var("OC_EXCALIDRAW_FILES") else { return };
+        for p in paths.split(':') {
+            let bytes = std::fs::read(p).unwrap();
+            let i = import(&bytes).unwrap_or_else(|| panic!("{p}: not read"));
+            let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+            for e in &i.elements {
+                *kinds.entry(e.kind.name()).or_default() += 1;
+            }
+            println!("{p}: {} shapes {:?}, {} pictures, skipped {:?}", i.elements.len(), kinds, i.files.len(), i.skipped);
+            if let Ok(dir) = std::env::var("OC_EXCALIDRAW_OUT") {
+                let scene = oc_model::Scene::from_elements(i.elements.clone());
+                let mut r = oc_render::render::Renderer::new();
+                let png = oc_render::export::render_png(&scene, &mut r, 1.0, 20.0, oc_render::theme::Theme::Light).unwrap();
+                let name = std::path::Path::new(p).file_stem().unwrap().to_string_lossy().into_owned();
+                std::fs::write(format!("{dir}/{name}.png"), png.png).unwrap();
+            }
+            let back = import(export(&i.elements, |_| None).as_bytes()).unwrap();
+            assert!(back.elements.len() >= i.elements.len() - i.files.len());
+        }
+    }
+
+    /// A current-format file written field by field as Excalidraw saves it (fractional `index`,
+    /// `customData`, `fixedPoint`, `fixedSegments`, `polygon`, Excalidraw+ sticky notes, …).
+    #[test]
+    fn current_excalidraw_fixture() {
+        let i = import(include_bytes!("../tests/fixtures/current.excalidraw")).unwrap();
+        let get = |id: &str| i.elements.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} missing"));
+        // 15 elements: one deleted, one embeddable left out, two texts folded into their containers' place.
+        assert_eq!(i.elements.len(), 12, "{:?}", i.elements.iter().map(|e| &e.id).collect::<Vec<_>>());
+        assert!(matches!(&get("frame-1").kind, Kind::Frame { name } if name == "Flow"));
+        let a = get("box-a");
+        assert_eq!((a.frame_id.as_deref(), a.style.corners, a.style.look), (Some("frame-1"), Corners::Round, Look::Sketchy));
+        assert!(a.group_ids.ends_with(&["grp-1".to_string()]));
+        assert_eq!(get("label-a").group_ids[0], a.group_ids[0]);
+        assert_eq!(get("oval-b").style.opacity, 0.8);
+        assert!(get("diamond-c").locked);
+        let arrow = get("arrow-1");
+        assert_eq!(arrow.start_binding.as_ref().unwrap().element_id, "box-a");
+        assert_eq!(arrow.end_binding.as_ref().unwrap().element_id, "oval-b");
+        let elbow = get("elbow-1");
+        assert_eq!(elbow.style.arrow_type, ArrowType::Elbow);
+        assert_eq!(elbow.start_binding.as_ref().unwrap().focus, [0.5, 1.0357]);
+        assert_eq!(elbow.world_points().len(), 4);
+        assert!(get("oval-b").bound_elements.contains(&"elbow-1".to_string()));
+        assert!(matches!(&get("pen-1").kind, Kind::Freedraw { points, simulate_pressure: false } if points[2][2] == 0.7));
+        assert!(matches!(&get("note-1").kind, Kind::Sticky { text, font_size } if text == "Ask about the deadline" && *font_size == 16.0));
+        assert_eq!(get("note-1").style.fill, "#ffdf6b");
+        assert!(matches!(&get("free-text").kind, Kind::Text { font_size, .. } if *font_size == 28.0));
+        assert!(matches!(&get("pic-1").kind, Kind::Image { file_id } if file_id == "3f2a9c"));
+        assert_eq!(i.files.len(), 1);
+        assert_eq!(i.skipped.get("embeddable elements"), Some(&1));
+        assert_eq!(i.skipped.get("filled shapes drawn with the line tool (kept as outlines)"), Some(&1));
+        assert_eq!(i.skipped.get("arrowhead shapes other than an arrow (drawn as arrows)"), Some(&1));
+        // And back out: Excalidraw's fields, then in again with nothing lost.
+        let out = export(&i.elements, |id| (id == "3f2a9c").then(|| ("image/png".into(), vec![1, 2, 3])));
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let el = |id: &str| v["elements"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap().clone();
+        assert_eq!(el("elbow-1")["elbowed"], true);
+        assert_eq!(el("elbow-1")["startBinding"]["fixedPoint"], json!([0.5, 1.0357]));
+        assert_eq!(el("box-a")["roundness"], json!({ "type": 3 }));
+        assert_eq!(el("box-a")["frameId"], "frame-1");
+        assert_eq!(el("note-1-text")["containerId"], "note-1");
+        let back = import(out.as_bytes()).unwrap();
+        assert!(back.skipped.is_empty(), "{:?}", back.skipped);
     }
 }
