@@ -3,6 +3,10 @@
 Requirements agreed but not scheduled into a milestone yet. Each moves into a milestone's story
 file when it is planned.
 
+## M2.5 (after M2; not started until Marcus says)
+
+Groups B1 and B2.
+
 ### B1 Snap to grid
 Requested by Marcus, 6 Dec. As someone drawing a diagram I want shapes to line up on the grid
 without effort, and to turn that off when I want free placement.
@@ -19,3 +23,13 @@ without effort, and to turn that off when I want free placement.
 
 Open questions for when it is built: the shortcut (⌘' is Show Grid; Excalidraw uses ⌘'
 for snap), whether the toggle is per canvas or app-wide, and whether text snaps.
+
+### B2 Export selection as PNG
+Requested by Marcus, 7 Dec. As someone sharing part of a canvas I want to select a few shapes
+and export only them as a PNG.
+- [ ] File › Export Selection as PNG… (enabled when something is selected), also in the Export
+      capsule's menu and the selection's context menu.
+- [ ] Only the selected shapes are drawn; bounds are their tight bounds plus padding.
+- [ ] Options in the save panel: scale 1x–4x, transparent or canvas background, light or dark ink.
+- [ ] Goes through the same `Painter`/`vello_cpu` path as the whole-canvas export, so it matches
+      the screen.
