@@ -162,6 +162,10 @@ pub const ROTATE_OFFSET: f64 = 22.0;
 /// Below this size in view points a drag counts as a click and draws nothing.
 const MIN_DRAG: f64 = 3.0;
 
+fn ids(elements: &[Element]) -> Vec<String> {
+    elements.iter().map(|e| e.id.clone()).collect()
+}
+
 fn snap(angle: f64, step: f64) -> f64 {
     (angle / step).round() * step
 }
@@ -557,6 +561,7 @@ impl Editor {
                         e.y += d.y;
                         self.doc.put(e);
                     }
+                    self.follow(&ids(&originals));
                 }
                 Gesture::Move { start, originals, moved, clicked }
             }
@@ -573,6 +578,7 @@ impl Editor {
             }
             Gesture::Resize { handle, originals, frame, angle, center, grab } => {
                 self.resize(handle, &originals, frame, angle, center, p - (Affine::rotate(angle) * grab.to_point()).to_vec2(), shift);
+                self.follow(&ids(&originals));
                 Gesture::Resize { handle, originals, frame, angle, center, grab }
             }
             Gesture::Rotate { center, start_angle, originals } => {
@@ -592,6 +598,7 @@ impl Editor {
                     e.angle = (o.angle + delta).rem_euclid(2.0 * PI);
                     self.doc.put(e);
                 }
+                self.follow(&ids(&originals));
                 Gesture::Rotate { center, start_angle, originals }
             }
             Gesture::Endpoint { end, original } => {
@@ -746,6 +753,7 @@ impl Editor {
                     self.doc.begin("Erase");
                     let mut ids: Vec<String> = self.erasing.drain().collect();
                     ids.sort();
+                    self.unbind_deleted(&ids);
                     for id in ids {
                         self.doc.delete(&id);
                     }
@@ -820,6 +828,7 @@ impl Editor {
             return;
         }
         self.doc.begin("Delete");
+        self.unbind_deleted(&ids);
         for id in &ids {
             self.doc.delete(id);
         }
@@ -837,11 +846,19 @@ impl Editor {
         let keys = zindex::n_keys_between(top.as_deref(), None, elements.len());
         self.doc.begin(label);
         let mut ids = Vec::new();
+        let mut copies = Vec::new();
+        let mut map = HashMap::new();
         for (e, z) in elements.iter().zip(keys) {
             let mut n = clone_as_new(e, z);
             n.x += offset.x;
             n.y += offset.y;
+            map.insert(e.id.clone(), n.id.clone());
             ids.push(n.id.clone());
+            copies.push(n);
+        }
+        // Copied lines stay bound only to shapes copied with them.
+        Self::remap_bindings(&mut copies, &map);
+        for n in copies {
             self.doc.put(n);
         }
         self.commit();
@@ -863,7 +880,9 @@ impl Editor {
     pub fn cut(&mut self) {
         if self.copy() > 0 {
             self.doc.begin("Cut");
-            for id in self.selection.clone() {
+            let sel: Vec<String> = self.selected().iter().map(|e| e.id.clone()).collect();
+            self.unbind_deleted(&sel);
+            for id in sel {
                 self.doc.delete(&id);
             }
             self.commit();
@@ -888,11 +907,13 @@ impl Editor {
             return;
         }
         self.doc.begin("Move");
+        let moved = ids(&sel);
         for mut e in sel {
             e.x += dx;
             e.y += dy;
             self.doc.put(e);
         }
+        self.follow(&moved);
         self.commit();
     }
 

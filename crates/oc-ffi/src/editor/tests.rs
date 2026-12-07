@@ -358,3 +358,103 @@ fn dragging_an_end_onto_a_shape_binds_and_away_unbinds() {
     assert!(e.doc.scene.get(&b).unwrap().bound_elements.is_empty());
     assert_eq!(ends(&e, &id).1, Point::new(200.0, 200.0));
 }
+
+fn select(e: &mut Editor, ids: &[&String]) {
+    e.selection = ids.iter().map(|s| s.to_string()).collect();
+}
+
+#[test]
+fn bound_arrows_follow_moves_nudges_resizes_and_rotations_in_one_step() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let b = rect(&mut e, 300.0, 0.0, 100.0, 100.0);
+    let id = arrow(&mut e, (50.0, 50.0), (350.0, 50.0));
+    // Drag the second shape down 200: the arrow's end follows, in the same undo step.
+    e.set_tool(Tool::Select);
+    drag(&mut e, (350.0, 0.0), (350.0, 200.0), false);
+    assert_eq!(e.doc.undo_label(), Some("Move"));
+    let (s, t) = ends(&e, &id);
+    assert!(t.y > 200.0 && t.x > 290.0 && t.x < 400.0, "end {t:?}");
+    assert!(s.x > 100.0 && s.y > 50.0, "start aims at the moved shape {s:?}");
+    e.undo();
+    let (_, t) = ends(&e, &id);
+    assert!((t.y - 50.0).abs() < 0.5 && (t.x - 296.0).abs() < 0.5, "undo puts it back {t:?}");
+    // Nudge.
+    select(&mut e, &[&b]);
+    e.nudge(0.0, 10.0);
+    assert!(ends(&e, &id).1.y > 55.0, "{:?}", ends(&e, &id));
+    // Resize the first shape from its east edge: the start moves with the edge.
+    select(&mut e, &[&a]);
+    e.pointer_down(Point::new(104.0, 50.0), false, 0.5, false);
+    e.pointer_up(Point::new(154.0, 50.0), false, 0.5);
+    assert_eq!(e.doc.undo_label(), Some("Resize"));
+    assert!(ends(&e, &id).0.x > 150.0, "{:?}", ends(&e, &id).0);
+    // Rotation keeps it on the outline (the start is no longer where it was).
+    let before = ends(&e, &id).0;
+    let rh = e.handles().into_iter().find(|(h, _)| *h == Handle::Rotate).unwrap().1;
+    e.pointer_down(rh, false, 0.5, false);
+    e.pointer_up(Point::new(rh.x + 80.0, rh.y + 40.0), false, 0.5);
+    assert_ne!(ends(&e, &id).0, before);
+}
+
+#[test]
+fn moving_the_arrow_alone_lets_go_moving_it_with_its_shapes_keeps_it() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let b = rect(&mut e, 300.0, 0.0, 100.0, 100.0);
+    let id = arrow(&mut e, (50.0, 50.0), (350.0, 50.0));
+    select(&mut e, &[&a, &b, &id]);
+    e.nudge(10.0, 0.0);
+    let l = e.doc.scene.get(&id).unwrap();
+    assert!(l.start_binding.is_some() && l.end_binding.is_some());
+    select(&mut e, &[&id]);
+    e.set_tool(Tool::Select);
+    e.selection = vec![id.clone()];
+    drag(&mut e, (200.0, 50.0), (200.0, 150.0), false);
+    let l = e.doc.scene.get(&id).unwrap();
+    assert!(l.start_binding.is_none() && l.end_binding.is_none());
+    assert!(e.doc.scene.get(&a).unwrap().bound_elements.is_empty());
+}
+
+#[test]
+fn deleting_a_shape_unbinds_and_undo_rebinds() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let b = rect(&mut e, 300.0, 0.0, 100.0, 100.0);
+    let id = arrow(&mut e, (50.0, 50.0), (350.0, 50.0));
+    select(&mut e, &[&b]);
+    e.delete_selection();
+    let l = e.doc.scene.get(&id).unwrap();
+    assert!(l.end_binding.is_none() && l.start_binding.is_some());
+    e.undo();
+    assert_eq!(e.doc.scene.get(&id).unwrap().end_binding.as_ref().unwrap().element_id, b);
+    // Deleting the arrow takes it off both shapes' lists.
+    select(&mut e, &[&id]);
+    e.delete_selection();
+    assert!(e.doc.scene.get(&a).unwrap().bound_elements.is_empty());
+    assert!(e.doc.scene.get(&b).unwrap().bound_elements.is_empty());
+}
+
+#[test]
+fn duplicates_bind_to_the_copies_when_both_ends_are_copied() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let b = rect(&mut e, 300.0, 0.0, 100.0, 100.0);
+    let id = arrow(&mut e, (50.0, 50.0), (350.0, 50.0));
+    select(&mut e, &[&a, &b, &id]);
+    e.duplicate();
+    let copies: Vec<Element> = e.selected().into_iter().cloned().collect();
+    let line = copies.iter().find(|c| c.is_connector()).unwrap();
+    let shapes: Vec<&String> = copies.iter().filter(|c| !c.is_connector()).map(|c| &c.id).collect();
+    assert!(shapes.contains(&&line.start_binding.as_ref().unwrap().element_id));
+    assert!(shapes.contains(&&line.end_binding.as_ref().unwrap().element_id));
+    for c in copies.iter().filter(|c| !c.is_connector()) {
+        assert_eq!(c.bound_elements, vec![line.id.clone()]);
+    }
+    // The originals keep theirs; an arrow duplicated alone is free.
+    assert_eq!(e.doc.scene.get(&a).unwrap().bound_elements, vec![id.clone()]);
+    select(&mut e, &[&id]);
+    e.duplicate();
+    let c = e.selected()[0].clone();
+    assert!(c.start_binding.is_none() && c.end_binding.is_none());
+}
