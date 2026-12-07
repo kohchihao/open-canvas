@@ -51,6 +51,28 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         return []
     }
 
+    /// A drawing on the pasteboard as text: Excalidraw's clipboard JSON (`excalidraw/clipboard`),
+    /// an `.excalidraw`/`.ocanvas` document, or an editable SVG. Browsers write it as plain text;
+    /// other text types are checked too in case a page puts it under its own type.
+    static func pastedScene(on pb: NSPasteboard) -> String? {
+        func scene(_ text: String) -> String? {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard t.hasPrefix("{") || t.hasPrefix("<") else { return nil }
+            guard t.contains("excalidraw") || t.contains("\"opencanvas\"") || t.contains("opencanvas-payload")
+            else { return nil }
+            return t
+        }
+        if let text = pb.string(forType: .string), let s = scene(text) { return s }
+        for item in pb.pasteboardItems ?? [] {
+            for type in item.types where type != .string && type != .png && type != .tiff {
+                guard let data = item.data(forType: type), data.count < 64 << 20,
+                      let text = String(data: data, encoding: .utf8), let s = scene(text) else { continue }
+                return s
+            }
+        }
+        return nil
+    }
+
     static func hasImage(on pb: NSPasteboard) -> Bool {
         !droppedFiles(on: pb).isEmpty || pb.availableType(from: [.png, .tiff]) != nil
     }
@@ -361,15 +383,15 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         model.ownPasteboardChange = NSPasteboard.general.changeCount
         model.perform { model.session.cut() }
     }
-    @objc func paste(_ sender: Any?) {
-        // A picture copied elsewhere comes in as an image; shapes copied here paste as shapes.
-        let pb = NSPasteboard.general
+    @objc func paste(_ sender: Any?) { paste(from: .general) }
+
+    /// A picture copied elsewhere comes in as an image, shapes copied in Excalidraw as shapes,
+    /// shapes copied here as shapes.
+    func paste(from pb: NSPasteboard) {
         if pb.changeCount != model.ownPasteboardChange || !model.state.canPaste {
             // Shapes copied in Excalidraw.
-            if let text = pb.string(forType: .string), text.hasPrefix("{") || text.hasPrefix("<"),
-               text.contains("excalidraw") || text.contains("opencanvas-payload") {
-                if model.insertDropped(data: Data(text.utf8), name: "the pasted drawing") { return }
-            }
+            if let text = Self.pastedScene(on: pb),
+               model.insertDropped(data: Data(text.utf8), name: "the pasted drawing") { return }
             let pictures = Self.imageData(on: pb)
             if !pictures.isEmpty {
                 for data in pictures { model.insertDropped(data: data) }
@@ -439,7 +461,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)):
             return model.state.selectionCount > 0
         case #selector(paste(_:)):
-            return model.state.canPaste || Self.hasImage(on: .general)
+            return model.state.canPaste || Self.hasImage(on: .general) || Self.pastedScene(on: .general) != nil
         case #selector(selectAll(_:)):
             return model.state.shapeCount > 0
         default:

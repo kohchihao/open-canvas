@@ -567,6 +567,23 @@ extension CanvasModel {
               && droppedExc && session.elementCount() == before2 + count + stickies,
               "Export as Excalidraw File… writes a file that comes back as the same shapes (\(converted?.shapes ?? 0), want \(count + stickies), skipped \(converted?.skipped ?? []))")
         undo()
+        // ⌘V of shapes copied in Excalidraw: its clipboard JSON arrives as plain text, and Paste
+        // must be enabled for it even with nothing copied here.
+        var clip = parsed ?? [:]
+        clip["type"] = "excalidraw/clipboard"
+        for key in ["version", "source", "appState"] { clip.removeValue(forKey: key) }
+        let clipText = (try? JSONSerialization.data(withJSONObject: clip)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let cpb = NSPasteboard(name: NSPasteboard.Name("opencanvas-selftest-paste"))
+        cpb.clearContents()
+        cpb.setString("\n" + clipText, forType: .string)
+        let found = CanvasNSView.pastedScene(on: cpb) != nil
+        let before4 = session.elementCount()
+        canvasView?.paste(from: cpb)
+        let pasted = session.elementCount() - before4
+        cpb.releaseGlobally()
+        check(found && pasted == count + stickies,
+              "⌘V of shapes copied in Excalidraw adds them (\(pasted), want \(count + stickies))")
+        undo()
         perform { session.escape() }
         export(dir, "connectors")
     }
