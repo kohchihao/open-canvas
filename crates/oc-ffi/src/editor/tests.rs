@@ -555,3 +555,24 @@ fn command_drag_ignores_the_grid() {
     let r = e.doc.scene.get(&id).unwrap();
     assert_eq!((r.x, r.y), (13.0, 27.0));
 }
+
+#[test]
+fn changing_a_texts_size_or_words_moves_arrows_bound_to_it() {
+    let mut e = ed();
+    e.set_tool(Tool::Text);
+    e.begin_text(None, Point::new(300.0, 40.0), false).unwrap();
+    let t = e.commit_text("Hi").unwrap();
+    let id = arrow(&mut e, (0.0, 50.0), (305.0, 50.0));
+    assert_eq!(e.doc.scene.get(&id).unwrap().end_binding.as_ref().unwrap().element_id, t);
+    let before = ends(&e, &id).1;
+    select(&mut e, &[&t]);
+    e.set_font_size(FONT_SIZES[3]);
+    assert_eq!(e.doc.undo_label(), Some("Change Text Size"));
+    let after = ends(&e, &id).1;
+    assert!(after.x < before.x - 2.0, "grows to the left too: {before:?} → {after:?}");
+    e.undo();
+    assert_eq!(ends(&e, &id).1, before);
+    e.begin_text(Some(t.clone()), Point::ZERO, false);
+    e.commit_text("A much longer label");
+    assert_ne!(ends(&e, &id).1, before);
+}

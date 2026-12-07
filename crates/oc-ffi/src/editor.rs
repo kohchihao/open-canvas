@@ -1079,6 +1079,7 @@ impl Editor {
         let sel: Vec<Element> = self.selected().into_iter().filter(|e| matches!(e.kind, Kind::Text { .. })).cloned().collect();
         if !sel.is_empty() {
             self.doc.begin("Change Text Size");
+            let changed = ids(&sel);
             for mut e in sel {
                 let c = e.center();
                 if let Kind::Text { font_size, text, align } = &mut e.kind {
@@ -1091,6 +1092,8 @@ impl Editor {
                 e.y = c.y - e.height / 2.0;
                 self.doc.put(e);
             }
+            // Arrows bound to the texts follow their new size.
+            self.follow(&changed);
             self.commit();
         }
         self.touch_ui();
@@ -1175,6 +1178,7 @@ impl Editor {
         if trimmed.trim().is_empty() {
             if existing.is_some() {
                 self.doc.begin("Delete Text");
+                self.unbind_deleted(std::slice::from_ref(&edit.id));
                 self.doc.delete(&edit.id);
                 self.commit();
             }
@@ -1219,6 +1223,7 @@ impl Editor {
         };
         let id = e.id.clone();
         self.doc.put(e);
+        self.follow(std::slice::from_ref(&id));
         self.commit();
         self.tool = Tool::Select;
         self.set_selection(vec![id.clone()]);
