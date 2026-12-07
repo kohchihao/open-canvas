@@ -72,7 +72,10 @@ struct EditorCommands: Commands {
             Divider()
             Button("Export Canvas…") { model.exportCanvasFile() }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-            Button("Export as Excalidraw File…") {}.disabled(true)
+            Button(model.state.selectionCount > 0 ? "Export Selection as Excalidraw File…" : "Export as Excalidraw File…") {
+                model.exportExcalidrawFile(selection: model.state.selectionCount > 0)
+            }
+            .disabled(model.state.shapeCount == 0)
             Divider()
             Button("Import…") { model.importFile() }
                 .keyboardShortcut("o")

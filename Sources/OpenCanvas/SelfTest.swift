@@ -515,6 +515,19 @@ extension CanvasModel {
               "Import… opens an .ocanvas file as a new canvas with all \(importedCount) shapes and the picture (want \(count))")
         openCanvas(here)
         if let imported { archiveCanvas(imported) }
+        // Excalidraw: the canvas goes out as .excalidraw and comes back in as the same shapes.
+        let exc = session.excalidrawData(selectionOnly: false)
+        try? Data(exc.utf8).write(to: URL(fileURLWithPath: "\(dir)/canvas.excalidraw"))
+        let parsed = (try? JSONSerialization.jsonObject(with: Data(exc.utf8))) as? [String: Any]
+        let converted = session.convertExcalidraw(bytes: Data(exc.utf8))
+        let stickies: UInt64 = 1
+        let before2 = session.elementCount()
+        let droppedExc = insertDropped(data: Data(exc.utf8), at: CGPoint(x: 500, y: 400))
+        check(parsed?["type"] as? String == "excalidraw" && (parsed?["files"] as? [String: Any])?.count == 1
+              && converted?.skipped.isEmpty == true && converted?.shapes == count + stickies
+              && droppedExc && session.elementCount() == before2 + count + stickies,
+              "Export as Excalidraw File… writes a file that comes back as the same shapes (\(converted?.shapes ?? 0), want \(count + stickies), skipped \(converted?.skipped ?? []))")
+        undo()
         perform { session.escape() }
         export(dir, "connectors")
     }

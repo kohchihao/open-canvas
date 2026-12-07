@@ -21,4 +21,7 @@ oc-render = { path = "../oc-render" }
 uniffi = { workspace = true, features = ["cli"] }
 log = { workspace = true }
 thiserror = "2"
+serde_json = { workspace = true }
+# Excalidraw PNGs carry their scene zlib-compressed.
+miniz_oxide = "0.8"
 vello = { workspace = true }

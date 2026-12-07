@@ -365,6 +365,10 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         // A picture copied elsewhere comes in as an image; shapes copied here paste as shapes.
         let pb = NSPasteboard.general
         if pb.changeCount != model.ownPasteboardChange || !model.state.canPaste {
+            // Shapes copied in Excalidraw.
+            if let text = pb.string(forType: .string), text.hasPrefix("{"), text.contains("excalidraw") {
+                if model.insertDropped(data: Data(text.utf8), name: "the pasted drawing") { return }
+            }
             let pictures = Self.imageData(on: pb)
             if !pictures.isEmpty {
                 for data in pictures { model.insertDropped(data: data) }

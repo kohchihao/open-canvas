@@ -1354,9 +1354,11 @@ name = "oc-ffi"
 version = "0.1.0"
 dependencies = [
  "log",
+ "miniz_oxide 0.8.9",
  "oc-model",
  "oc-render",
  "oc-store",
+ "serde_json",
  "thiserror",
  "uniffi",
  "vello",

@@ -284,7 +284,7 @@ struct CapsuleButton<Content: View>: View {
     }
 }
 
-/// Export: PNG, SVG, the .ocanvas file; .excalidraw comes later.
+/// Export: PNG, SVG, the .ocanvas file and .excalidraw.
 struct ExportCapsule: View {
     let model: CanvasModel
     let palette: Palette
@@ -299,7 +299,7 @@ struct ExportCapsule: View {
                 .disabled(model.state.selectionCount == 0)
             Divider()
             Button("OpenCanvas File…") { model.exportCanvasFile() }
-            Button("Excalidraw File…") {}.disabled(true)
+            Button("Excalidraw File…") { model.exportExcalidrawFile() }
         } label: {
             PathIcon(d: "M12 15V3M7 8l5-5 5 5M5 13v6c0 1 1 2 2 2h10c1 0 2-1 2-2v-6")
                 .foregroundStyle(palette.text)

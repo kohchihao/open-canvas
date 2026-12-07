@@ -2,37 +2,73 @@ import AppKit
 import OpenCanvasCore
 import UniformTypeIdentifiers
 
-/// Files in and out: SVG, `.ocanvas` documents, and PNGs that carry their scene.
+/// Files in and out: SVG, `.ocanvas` documents, PNGs that carry their scene, and Excalidraw files.
 extension CanvasModel {
     static let ocanvasType = UTType(filenameExtension: "ocanvas", conformingTo: .json) ?? .json
+    static let excalidrawType = UTType(filenameExtension: "excalidraw", conformingTo: .json) ?? .json
     static let svgPasteboardType = NSPasteboard.PasteboardType("public.svg-image")
 
     /// What can be dropped or pasted onto the canvas as a file.
-    static var droppableTypes: [UTType] { DecodedImage.types + [ocanvasType] }
+    static var droppableTypes: [UTType] { DecodedImage.types + [ocanvasType, excalidrawType] }
 
-    /// The `.ocanvas` document in `data`: the file itself, or one carried inside a PNG.
-    func sceneDocument(in data: Data) -> String? {
-        if let text = session.sceneInPng(png: data) { return text }
-        guard data.first == UInt8(ascii: "{"), let text = String(data: data, encoding: .utf8),
-              text.contains("\"opencanvas\"") else { return nil }
-        return text
+    /// The scene in `data` as an `.ocanvas` document, with what didn't come across: an `.ocanvas`
+    /// file, a PNG exported Editable, or an Excalidraw file, clipboard text or PNG.
+    func sceneDocument(in data: Data) -> (json: String, skipped: [String])? {
+        if let text = session.sceneInPng(png: data) { return (text, []) }
+        if data.first == UInt8(ascii: "{"), let text = String(data: data, encoding: .utf8),
+           text.contains("\"opencanvas\"") {
+            return (text, [])
+        }
+        if let c = session.convertExcalidraw(bytes: data) { return (c.json, c.skipped) }
+        return nil
     }
 
     /// A dropped or pasted file: a scene comes in as editable shapes, anything else as a picture.
     @discardableResult
-    func insertDropped(data: Data, at: CGPoint? = nil) -> Bool {
-        guard let text = sceneDocument(in: data) else { return insertImage(data: data, at: at) }
+    func insertDropped(data: Data, at: CGPoint? = nil, name: String = "The drawing") -> Bool {
+        guard let scene = sceneDocument(in: data) else { return insertImage(data: data, at: at) }
         canvasView?.commitText()
         let p = at ?? visibleCenter()
         do {
-            _ = try session.insertScene(text: text, x: p.x, y: p.y)
+            _ = try session.insertScene(text: scene.json, x: p.x, y: p.y)
         } catch {
             note("scene failed: \(error)")
             return false
         }
         refresh()
         loadMissingImages()
+        report(skipped: scene.skipped, in: name)
         return true
+    }
+
+    /// After an Excalidraw import: one alert listing what didn't come across.
+    func report(skipped: [String], in name: String) {
+        guard !skipped.isEmpty, !CommandLine.arguments.contains("--selftest") else {
+            if !skipped.isEmpty { note("not imported: \(skipped.joined(separator: ", "))") }
+            return
+        }
+        let a = NSAlert()
+        a.alertStyle = .informational
+        a.messageText = "Some of \(name) couldn’t be brought in."
+        a.informativeText = "OpenCanvas has nothing like these, so they were left out or changed:\n\n"
+            + skipped.map { "• \($0)" }.joined(separator: "\n")
+        a.runModal()
+    }
+
+    /// File › Export as Excalidraw File…: the whole canvas (or the selection) as `.excalidraw`.
+    func exportExcalidrawFile(selection: Bool = false) {
+        canvasView?.commitText()
+        let selectionOnly = selection && state.selectionCount > 0
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [Self.excalidrawType]
+        panel.nameFieldStringValue = selectionOnly ? "\(title.canvas) selection.excalidraw" : "\(title.canvas).excalidraw"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(session.excalidrawData(selectionOnly: selectionOnly).utf8).write(to: url)
+        } catch {
+            alert("The canvas couldn’t be exported.", error)
+        }
     }
 
     private var isDark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
@@ -85,30 +121,31 @@ extension CanvasModel {
     func importFile() {
         canvasView?.commitText()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.ocanvasType, .png]
+        panel.allowedContentTypes = [Self.ocanvasType, Self.excalidrawType, .png]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose an OpenCanvas file, or a PNG exported from OpenCanvas, to open as a new canvas."
+        panel.message = "Choose an OpenCanvas or Excalidraw file, or a PNG exported from either with its scene, to open as a new canvas."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importFile(at: url)
     }
 
     func importFile(at url: URL) {
         let name = url.deletingPathExtension().lastPathComponent
-        guard let data = try? Data(contentsOf: url), let text = sceneDocument(in: data) else {
+        guard let data = try? Data(contentsOf: url), let scene = sceneDocument(in: data) else {
             let a = NSAlert()
             a.messageText = "“\(url.lastPathComponent)” can’t be opened."
             a.informativeText = url.pathExtension.lowercased() == "png"
-                ? "This picture was not exported from OpenCanvas with Editable on. Drop it on a canvas to add it as a picture."
-                : "It isn’t an OpenCanvas file."
+                ? "This picture doesn’t carry a drawing (export it from OpenCanvas with Editable on, or from Excalidraw with Embed scene). Drop it on a canvas to add it as a picture."
+                : "It isn’t an OpenCanvas or Excalidraw file."
             a.runModal()
             return
         }
         do {
             showHome = false
-            _ = try session.importScene(name: name, text: text)
+            _ = try session.importScene(name: name, text: scene.json)
             reloadLibrary()
             refresh()
             loadMissingImages()
+            report(skipped: scene.skipped, in: "“\(url.lastPathComponent)”")
         } catch {
             alert("“\(url.lastPathComponent)” can’t be opened.", error)
         }

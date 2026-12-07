@@ -6,6 +6,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod editor;
+pub mod excalidraw;
 mod session;
 mod stats;
 

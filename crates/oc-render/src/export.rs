@@ -170,7 +170,8 @@ pub fn read_text(png: &[u8], keyword: &str) -> Option<String> {
         }
         let rest = &d[nul + 1..];
         match &ty {
-            b"tEXt" => return Some(String::from_utf8_lossy(rest).into_owned()),
+            // tEXt is Latin-1.
+            b"tEXt" => return Some(rest.iter().map(|&b| b as char).collect()),
             b"iTXt" if rest.len() >= 2 && rest[0] == 0 => {
                 // Skip the method byte, the language tag and the translated keyword.
                 let r = &rest[2..];

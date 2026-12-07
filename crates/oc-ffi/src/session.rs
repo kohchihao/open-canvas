@@ -201,6 +201,16 @@ pub struct PngOptions {
     pub embed_scene: bool,
 }
 
+/// An imported Excalidraw scene, ready for `import_scene` or `insert_scene`.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct ConvertedScene {
+    /// The `.ocanvas` document.
+    pub json: String,
+    pub shapes: u64,
+    /// What did not come across, one line each ("2 embeddable elements").
+    pub skipped: Vec<String>,
+}
+
 /// What an SVG export draws and how.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct SvgOptions {
@@ -1135,6 +1145,25 @@ impl CanvasSession {
     pub fn scene_json(&self, selection_only: bool) -> String {
         let (part, _) = self.export_part(selection_only);
         self.scene_file(part).to_json()
+    }
+
+    /// The selection (or the whole canvas) as a `.excalidraw` document.
+    pub fn excalidraw_data(&self, selection_only: bool) -> String {
+        let (part, _) = self.export_part(selection_only);
+        let store = self.store().ok();
+        crate::excalidraw::export(&part, |id| store.as_ref()?.asset(id).ok().flatten())
+    }
+
+    /// An Excalidraw file, clipboard text or PNG turned into an `.ocanvas` document, with what
+    /// did not come across ("2 embeddable elements"). `None` when the bytes are not Excalidraw's.
+    pub fn convert_excalidraw(&self, bytes: Vec<u8>) -> Option<ConvertedScene> {
+        let i = crate::excalidraw::import(&bytes)?;
+        let mut file = oc_model::exchange::SceneFile::new(i.elements, |_| None);
+        for (id, mime, data) in i.files {
+            file.files.insert(id, oc_model::exchange::FileEntry { mime, data: oc_model::exchange::base64_encode(&data) });
+        }
+        let skipped = i.skipped.into_iter().map(|(what, n)| format!("{n} {what}")).collect();
+        Some(ConvertedScene { json: file.to_json(), shapes: file.elements.len() as u64, skipped })
     }
 
     /// The `.ocanvas` document inside a PNG exported with the scene, if there is one.
