@@ -3,9 +3,9 @@
 Requirements agreed but not scheduled into a milestone yet. Each moves into a milestone's story
 file when it is planned.
 
-## M2.5 (after M2; not started until Marcus says)
+## Moved to M3 Features
 
-Groups B1 and B2.
+B1 and B2 are now stories S1 and S2 in docs/stories/M3.md (7 Dec). Kept here for their history.
 
 ### B1 Snap to grid
 Requested by Marcus, 6 Dec. As someone drawing a diagram I want shapes to line up on the grid

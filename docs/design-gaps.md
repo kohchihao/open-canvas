@@ -26,7 +26,7 @@ After: `docs/snapshots/after-light.png`, `after-dark.png`.
 | Inspector | Segmented controls | 24 tall, radius 6 inside a 2 pt padded radius-8 track (field colour); selected white / #5a5a62 + 0 1 2 shadow; text labels | Glyph tiles 36×28 with blue tint | Custom segmented control with text labels |
 | Inspector | Rows | Stroke width Thin/Regular/Bold; Stroke style Solid/Dashed/Dotted; Look Clean/Sketchy; Corners Sharp/Round | No Corners | Add Corners (model + renderer) |
 | Inspector | Opacity | Label row with value at the right (secondary, tabular), then slider tinted with the accent | Value at the right of the slider, system-blue slider | Match |
-| Inspector | Bottom | Room for the agent activity card (M3) | — | Leave the space empty |
+| Inspector | Bottom | Room for the agent activity card (M4) | — | Leave the space empty |
 | Inspector | Accent | Space colour (#5a63d8) for rings and selection | System accent (blue) | Space colour everywhere |
 | Canvas | Background and grid | #fbfbfc / #1b1b1d, dots #d9d9df / #34343a every 20 pt | Already so | — |
 | Canvas | Selection | Accent outline, 8×8 white square handles with 1.5 pt accent stroke | 1.25 pt outline, rounded handles, dark handles in dark mode, accent lifted in dark | Match |
@@ -59,4 +59,4 @@ Not matched exactly, and why:
   and the system title bar with the traffic lights (`fullscreen-light.png`, `fullscreen-hover-light.png`).
 - **Canvas text** is the bundled Inter (agreed for M1), not SF Pro as in the mockup.
 - **Sketchy round corners** come from roughr's path mode; they look a little looser than Excalidraw's.
-- The Claude Code activity card and the sidebar are M3 / M2; their space is left free.
+- The Claude Code activity card and the sidebar are M4 / M2; their space is left free.

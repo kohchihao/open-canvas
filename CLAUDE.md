@@ -3,7 +3,7 @@
 Offline, local-first Excalidraw-style whiteboard for macOS 26+ on Apple Silicon. Rust core
 (document, hand-drawn geometry, vello rendering) behind a UniFFI bridge, SwiftUI/AppKit shell.
 No Xcode project: Cargo + SwiftPM + `build.sh`. Status: M1 canvas editor done (docs/stories/M1.md, numbers in docs/RESULTS.md); M2 library
-(sidebar, Spaces, home, Focus Mode) in docs/stories/M2-status.md; connectors (binding, following, elbow arrows) in docs/stories/connectors.md; backlog in docs/stories/backlog.md.
+(sidebar, Spaces, home, Focus Mode) in docs/stories/M2-status.md; connectors (binding, following, elbow arrows) in docs/stories/connectors.md; M3 Features (grid snap, export selection, groups, images, sticky notes, frames, SVG/Excalidraw) in docs/stories/M3.md; M4 is agents and MCP; backlog in docs/stories/backlog.md.
 
 ## Layout
 
