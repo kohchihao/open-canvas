@@ -310,6 +310,16 @@ extension CanvasModel {
         check(showHome && canvases.count == 2 && thumbs == 2, "All Canvases shows both canvases as cards with pictures (\(thumbs))")
         openCanvas(first)
         check(!showHome && canvasId == first, "clicking a card opens its canvas")
+        // Reorder by drag (the drop handler's call) and ↑ ↓ in the list.
+        let order = canvases.map(\.id)
+        moveCanvas(order[1], onto: order[0])
+        let moved = canvases.map(\.id) == [order[1], order[0]]
+        openCanvas(canvases[0].id)
+        openAdjacentCanvas(1)
+        let down = canvasId == canvases[1].id
+        openAdjacentCanvas(-1)
+        check(moved && down && canvasId == canvases[0].id, "dragging a row reorders canvases; ↓ ↑ open the next and previous")
+        openCanvas(first)
         setSpaceIcon(spaceId, "🧭")
         let iconSet = currentSpace?.icon == "🧭"
         setSpaceIcon(spaceId, "star.fill")

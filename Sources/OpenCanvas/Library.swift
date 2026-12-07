@@ -87,6 +87,25 @@ extension CanvasModel {
         library { try session.reorderSpaces(ids: ids) }
     }
 
+    /// Drag a canvas row onto another: it takes that row's place, so dragging down lands below
+    /// it and dragging up lands above it (pinned rows stay first).
+    func moveCanvas(_ id: String, onto target: String) {
+        var ids = canvases.map(\.id)
+        guard id != target, let from = ids.firstIndex(of: id), let was = ids.firstIndex(of: target) else { return }
+        ids.remove(at: from)
+        let to = ids.firstIndex(of: target)!
+        ids.insert(id, at: from < was ? to + 1 : to)
+        library { try session.reorderCanvases(ids: ids) }
+    }
+
+    /// ↑ / ↓ in the canvas list: opens the previous or next canvas, in list order.
+    func openAdjacentCanvas(_ step: Int) {
+        let ids = canvases.map(\.id)
+        guard let i = ids.firstIndex(of: canvasId) else { return }
+        let next = i + step
+        if ids.indices.contains(next) { openCanvas(ids[next]) }
+    }
+
     /// ⌃1–9: the nth Space.
     func openSpace(at index: Int) {
         if spaces.indices.contains(index) { openSpace(spaces[index].id) }
@@ -178,7 +197,9 @@ private struct SpacePage: View {
     @State private var renaming: String?
     @State private var draft = ""
     @State private var pickingIcon = false
+    @State private var dropTarget: String?
     @FocusState private var fieldFocused: Bool
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         let p = palette
@@ -217,6 +238,12 @@ private struct SpacePage: View {
                 .padding(.horizontal, Space.s)
             }
             .scrollEdgeEffectHidden(true, for: .all)
+            // The list takes ↑ ↓ once a row was clicked (like a Finder sidebar).
+            .focusable()
+            .focused($listFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { model.openAdjacentCanvas(-1); return .handled }
+            .onKeyPress(.downArrow) { model.openAdjacentCanvas(1); return .handled }
         }
     }
 
@@ -307,9 +334,23 @@ private struct SpacePage: View {
         .background {
             if isOpen { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)) }
         }
+        .overlay(alignment: .top) {
+            if dropTarget == c.id { Capsule().fill(accent).frame(height: 2).offset(y: -1) }
+        }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { draft = c.name; renaming = c.id }
-        .onTapGesture { model.openCanvas(c.id) }
+        .onTapGesture {
+            listFocused = true
+            model.openCanvas(c.id)
+        }
+        .draggable(CanvasDrag(id: c.id)) {
+            Text(c.name).font(Fonts.body).padding(.horizontal, Space.s).frame(height: 28)
+        }
+        .dropDestination(for: CanvasDrag.self) { items, _ in
+            guard let moved = items.first else { return false }
+            model.moveCanvas(moved.id, onto: c.id)
+            return true
+        } isTargeted: { dropTarget = $0 ? c.id : (dropTarget == c.id ? nil : dropTarget) }
         .contextMenu {
             Button("Rename…") { draft = c.name; renaming = c.id }
             Button(c.pinned ? "Unpin" : "Pin") { model.setPinned(c.id, !c.pinned) }
@@ -332,5 +373,13 @@ private struct SpacePage: View {
                 renaming = nil
             }
             .onExitCommand { renaming = nil }
+    }
+}
+
+/// A canvas row being dragged to a new place in the sidebar.
+struct CanvasDrag: Codable, Transferable {
+    let id: String
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .data)
     }
 }
