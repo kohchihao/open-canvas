@@ -14,6 +14,14 @@ extension CanvasModel {
     /// What can be dropped or pasted onto the canvas as a file.
     static var droppableTypes: [UTType] { DecodedImage.types + [ocanvasType, excalidrawType, .svg] }
 
+    /// File extensions Import… opens and the canvas takes on drop. Files are picked by extension, not
+    /// by type: an .excalidraw file's type depends on which apps the Mac knows (none declare it, or
+    /// an editor declares its own), and filtering by type greyed them out.
+    static let importExtensions: Set<String> = ["ocanvas", "excalidraw", "png", "svg"]
+    static var dropExtensions: Set<String> {
+        importExtensions.union(DecodedImage.types.flatMap { $0.tags[.filenameExtension] ?? [] })
+    }
+
     /// The scene in `data` as an `.ocanvas` document, with what didn't come across: an `.ocanvas`
     /// file, a PNG exported Editable, or an Excalidraw file, clipboard text or PNG.
     func sceneDocument(in data: Data) -> (json: String, skipped: [String])? {
@@ -125,10 +133,13 @@ extension CanvasModel {
     func importFile() {
         canvasView?.commitText()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.ocanvasType, Self.excalidrawType, .png, .svg]
+        let filter = ExtensionFilter(Self.importExtensions)
+        panel.delegate = filter
         panel.allowsMultipleSelection = false
         panel.message = "Choose an OpenCanvas or Excalidraw file, or a PNG or SVG exported from either with its scene, to open as a new canvas."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let ok = panel.runModal() == .OK
+        withExtendedLifetime(filter) {}
+        guard ok, let url = panel.url else { return }
         importFile(at: url)
     }
 
@@ -160,5 +171,15 @@ extension CanvasModel {
         a.messageText = message
         a.informativeText = error.localizedDescription
         a.runModal()
+    }
+}
+
+/// Enables folders and files with one of `extensions` in an open panel.
+final class ExtensionFilter: NSObject, NSOpenSavePanelDelegate {
+    let extensions: Set<String>
+    init(_ extensions: Set<String>) { self.extensions = extensions }
+
+    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
+        url.hasDirectoryPath || extensions.contains(url.pathExtension.lowercased())
     }
 }

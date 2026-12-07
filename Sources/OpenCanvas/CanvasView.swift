@@ -41,11 +41,8 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
 
     /// Picture or scene data on a pasteboard: picture and .ocanvas files first, then PNG or TIFF data.
     static func imageData(on pb: NSPasteboard) -> [Data] {
-        let opts: [NSPasteboard.ReadingOptionKey: Any] = [
-            .urlReadingFileURLsOnly: true,
-            .urlReadingContentsConformToTypes: CanvasModel.droppableTypes.map(\.identifier),
-        ]
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL], !urls.isEmpty {
+        let urls = droppedFiles(on: pb)
+        if !urls.isEmpty {
             return urls.compactMap { try? Data(contentsOf: $0) }
         }
         for type in [NSPasteboard.PasteboardType.png, .tiff] {
@@ -55,11 +52,14 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     }
 
     static func hasImage(on pb: NSPasteboard) -> Bool {
-        let opts: [NSPasteboard.ReadingOptionKey: Any] = [
-            .urlReadingFileURLsOnly: true,
-            .urlReadingContentsConformToTypes: CanvasModel.droppableTypes.map(\.identifier),
-        ]
-        return pb.canReadObject(forClasses: [NSURL.self], options: opts) || pb.availableType(from: [.png, .tiff]) != nil
+        !droppedFiles(on: pb).isEmpty || pb.availableType(from: [.png, .tiff]) != nil
+    }
+
+    /// Files on a pasteboard the canvas takes (by extension; see `CanvasModel.importExtensions`).
+    static func droppedFiles(on pb: NSPasteboard) -> [URL] {
+        let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let ok = CanvasModel.dropExtensions
+        return urls.filter { ok.contains($0.pathExtension.lowercased()) }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

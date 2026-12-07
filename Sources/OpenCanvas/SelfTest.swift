@@ -547,11 +547,16 @@ extension CanvasModel {
         try? Data(exc.utf8).write(to: excURL)
         try? Data(session.sceneJson(selectionOnly: false).utf8).write(to: URL(fileURLWithPath: "\(dir)/canvas.ocanvas"))
         // Files with these extensions can be picked in Import… and dropped (their type is one we accept).
-        let fileTypes = ["canvas.excalidraw", "canvas.ocanvas"].compactMap {
-            try? URL(fileURLWithPath: "\(dir)/\($0)").resourceValues(forKeys: [.contentTypeKey]).contentType
-        }
-        check(fileTypes.count == 2 && fileTypes.allSatisfy { t in Self.droppableTypes.contains { t.conforms(to: $0) } },
-              "Import… and drop accept .excalidraw and .ocanvas files as the system types them (\(fileTypes.map(\.identifier)))")
+        let filter = ExtensionFilter(Self.importExtensions)
+        let files = ["canvas.excalidraw", "canvas.ocanvas", "editable.svg", "selection.png"].map { URL(fileURLWithPath: "\(dir)/\($0)") }
+        let pb = NSPasteboard(name: NSPasteboard.Name("opencanvas-selftest-drop"))
+        pb.clearContents()
+        pb.writeObjects(files as [NSURL])
+        let droppable = CanvasNSView.droppedFiles(on: pb).count
+        pb.releaseGlobally()
+        check(files.allSatisfy { filter.panel(NSOpenPanel(), shouldEnable: $0) } && droppable == files.count
+              && !filter.panel(NSOpenPanel(), shouldEnable: URL(fileURLWithPath: "\(dir)/selftest.txt")),
+              "Import… enables and drop takes .excalidraw, .ocanvas, .svg and .png files (\(droppable) of \(files.count) droppable)")
         let parsed = (try? JSONSerialization.jsonObject(with: Data(exc.utf8))) as? [String: Any]
         let converted = session.convertExcalidraw(bytes: Data(exc.utf8))
         let stickies: UInt64 = 1
