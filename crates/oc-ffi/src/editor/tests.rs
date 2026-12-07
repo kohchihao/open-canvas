@@ -286,3 +286,11 @@ fn line_endpoints_drag() {
     assert_eq!((l.x, l.y, l.width, l.height), (0.0, 0.0, 100.0, 100.0));
     assert_eq!(e.doc.undo_label(), Some("Edit Line"));
 }
+
+#[test]
+fn fit_uses_the_visible_area_beside_the_panels() {
+    let mut e = Editor::new(Scene::default());
+    let view = oc_model::kurbo::Rect::new(256.0, 0.0, 1024.0, 800.0);
+    e.fit(view);
+    assert_eq!(e.camera.pan, oc_model::kurbo::Vec2::new(640.0, 400.0), "empty canvas: origin in the middle of the visible area");
+}

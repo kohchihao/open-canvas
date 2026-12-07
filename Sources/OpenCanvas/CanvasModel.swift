@@ -18,8 +18,8 @@ final class CanvasModel {
     var title: CanvasTitle
     var zoom = 1.0
     var dark = false
-    var showInspector = true
-    var showSidebar = true
+    var showInspector = true { didSet { updateInsets() } }
+    var showSidebar = true { didSet { updateInsets() } }
     /// The library as the sidebar shows it (see Library.swift).
     var spaces: [SpaceRecord] = []
     var canvases: [CanvasRecord] = []
@@ -79,6 +79,14 @@ final class CanvasModel {
         self.title = session.title()
         self.zoom = session.zoom()
         reloadLibrary()
+        updateInsets()
+    }
+
+    /// Tells the core which part of the canvas the side panels cover, so centring and
+    /// zooming use the visible area.
+    func updateInsets() {
+        let panel = Space.panelWidth + Space.panelInset
+        session.setViewInsets(left: showSidebar ? panel : 0, right: showInspector ? panel : 0)
     }
 
     // MARK: Editor state

@@ -287,6 +287,8 @@ extension CanvasModel {
         let first = canvasId, shapes = session.elementCount()
         newCanvas()
         check(canvasId != first && session.elementCount() == 0 && canvases.count == 2, "New Canvas opens an empty canvas, listed in the sidebar")
+        let panel = Space.panelWidth + Space.panelInset
+        check(abs(session.camera()[0] - (panel + (w - 2 * panel) / 2)) < 1, "a new canvas is centred between the sidebar and the inspector")
         renameCanvas(canvasId, "Second")
         check(title.canvas == "Second" && canvases.contains { $0.name == "Second" }, "renaming a canvas updates the title and the list")
         openCanvas(first)

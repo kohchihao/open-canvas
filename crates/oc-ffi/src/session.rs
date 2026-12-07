@@ -238,6 +238,11 @@ struct State {
     camera_saved: editor::Camera,
     camera_saved_at: Instant,
     camera_placed: bool,
+    /// The camera this session placed by itself (centred, nothing moved yet): re-centred when
+    /// the panels beside the canvas change.
+    auto_camera: Option<editor::Camera>,
+    /// Points covered by the sidebar (left) and inspector (right).
+    insets: (f64, f64),
     last_visible: usize,
 }
 
@@ -262,6 +267,21 @@ impl CanvasSession {
 }
 
 impl State {
+    /// The part of the view not covered by the side panels, in points.
+    fn visible(&self) -> Rect {
+        let (w, h) = self.size;
+        let (l, r) = self.insets;
+        if w - l - r < 120.0 { Rect::new(0.0, 0.0, w, h) } else { Rect::new(l, 0.0, w - r, h) }
+    }
+
+    /// Puts the world origin in the middle of the visible area at 100 %.
+    fn centre_camera(&mut self) {
+        let cam = editor::Camera { pan: self.visible().center().to_vec2(), zoom: 1.0 };
+        self.ed.camera = cam;
+        self.auto_camera = Some(cam);
+        self.dirty = true;
+    }
+
     fn after_edit(&mut self) {
         if !self.ed.saved.is_empty() {
             let saved = std::mem::take(&mut self.ed.saved);
@@ -402,6 +422,8 @@ impl CanvasSession {
                 camera_saved: cam,
                 camera_saved_at: Instant::now(),
                 camera_placed: placed,
+                auto_camera: None,
+                insets: (0.0, 0.0),
                 last_visible: 0,
             }),
         }))
@@ -418,8 +440,9 @@ impl CanvasSession {
         s.size = (width, height);
         s.scale = scale;
         if !s.camera_placed {
-            // First open: put the world origin in the middle of the view.
-            s.ed.camera.pan = Vec2::new(width / 2.0, height / 2.0);
+            // First open: put the world origin in the middle of the visible area.
+            s.size = (width, height);
+            s.centre_camera();
             s.camera_placed = true;
         }
         let (pw, ph) = ((width * scale).round() as u32, (height * scale).round() as u32);
@@ -692,14 +715,14 @@ impl CanvasSession {
 
     /// Zoom by `factor` around the centre of the view.
     pub fn zoom_by(&self, factor: f64) {
-        let (w, h) = self.lock().size;
-        self.magnify(factor, w / 2.0, h / 2.0);
+        let c = self.lock().visible().center();
+        self.magnify(factor, c.x, c.y);
     }
 
     /// Back to 100 % around the centre of the view.
     pub fn zoom_reset(&self) {
         let mut s = self.lock();
-        let c = Point::new(s.size.0 / 2.0, s.size.1 / 2.0);
+        let c = s.visible().center();
         s.ed.camera.zoom_at(1.0, c);
         s.dirty = true;
     }
@@ -728,13 +751,19 @@ impl CanvasSession {
     /// Fits the selection, or every shape, in the view.
     pub fn zoom_to_fit(&self) {
         let mut s = self.lock();
-        let size = s.size;
-        s.ed.fit(size);
+        let view = s.visible();
+        s.ed.fit(view);
         s.dirty = true;
     }
 
     pub fn zoom(&self) -> f64 {
         self.lock().ed.camera.zoom
+    }
+
+    /// `[pan_x, pan_y, zoom]` (self-test).
+    pub fn camera(&self) -> Vec<f64> {
+        let c = self.lock().ed.camera;
+        vec![c.pan.x, c.pan.y, c.zoom]
     }
 
     // MARK: Benchmarks and debug
@@ -910,13 +939,17 @@ impl CanvasSession {
         let tool = s.ed.tool;
         let mut ed = Editor::new(Scene::from_elements(elements));
         ed.tool = tool;
-        let (w, h) = s.size;
-        ed.camera = match info.camera {
-            Some(c) => editor::Camera { pan: Vec2::new(c.pan_x, c.pan_y), zoom: c.zoom.clamp(editor::MIN_ZOOM, editor::MAX_ZOOM) },
-            None => editor::Camera { pan: Vec2::new(w / 2.0, h / 2.0), zoom: 1.0 },
-        };
-        s.camera_saved = ed.camera;
+        let stored = info.camera.map(|c| editor::Camera {
+            pan: Vec2::new(c.pan_x, c.pan_y),
+            zoom: c.zoom.clamp(editor::MIN_ZOOM, editor::MAX_ZOOM),
+        });
         s.ed = ed;
+        s.auto_camera = None;
+        match stored {
+            Some(c) => s.ed.camera = c,
+            None => s.centre_camera(),
+        }
+        s.camera_saved = s.ed.camera;
         s.canvas_id = info.id;
         s.title.canvas = info.name;
         s.title.space = info.space_name;
@@ -946,6 +979,16 @@ impl CanvasSession {
 
 #[uniffi::export]
 impl CanvasSession {
+    /// Points covered by the sidebar and the inspector. A canvas the user has not moved yet is
+    /// re-centred in what is left.
+    pub fn set_view_insets(&self, left: f64, right: f64) {
+        let mut s = self.lock();
+        s.insets = (left.max(0.0), right.max(0.0));
+        if s.auto_camera.is_some() && s.auto_camera == Some(s.ed.camera) {
+            s.centre_camera();
+        }
+    }
+
     pub fn current_canvas_id(&self) -> String {
         self.lock().canvas_id.clone()
     }

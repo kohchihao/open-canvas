@@ -1127,22 +1127,24 @@ impl Editor {
 
     // MARK: Camera
 
-    pub fn fit(&mut self, view: (f64, f64)) {
+    /// `view`: the visible part of the view (beside the sidebar and inspector), in points.
+    pub fn fit(&mut self, view: Rect) {
         let bounds = if self.selection.is_empty() {
             self.doc.scene.bounds()
         } else {
             self.selected().iter().map(|e| e.world_bounds()).reduce(|a, b| a.union(b))
         };
         let Some(b) = bounds else {
-            self.camera = Camera { pan: Vec2::new(view.0 / 2.0, view.1 / 2.0), zoom: 1.0 };
+            self.camera = Camera { pan: view.center().to_vec2(), zoom: 1.0 };
             return;
         };
         let margin = 64.0;
-        let zoom = ((view.0 - 2.0 * margin) / b.width().max(1.0))
-            .min((view.1 - 2.0 * margin) / b.height().max(1.0))
+        let zoom = ((view.width() - 2.0 * margin) / b.width().max(1.0))
+            .min((view.height() - 2.0 * margin) / b.height().max(1.0))
             .clamp(MIN_ZOOM, 1.0_f64.max(MIN_ZOOM));
         let c = b.center();
-        self.camera = Camera { pan: Vec2::new(view.0 / 2.0 - c.x * zoom, view.1 / 2.0 - c.y * zoom), zoom };
+        let vc = view.center();
+        self.camera = Camera { pan: Vec2::new(vc.x - c.x * zoom, vc.y - c.y * zoom), zoom };
     }
 }
 
