@@ -147,6 +147,14 @@ struct InspectorView: View {
                 model.perform { model.session.setLook(look: l) }
             }
         }
+        if st.hasArrowType {
+            section("Arrow type", p) {
+                Segmented(options: [(ArrowKind.straight, "Straight", "Straight"), (.elbow, "Elbow", "Elbow: right angles")],
+                          selected: st.arrowType, palette: p) { a in
+                    model.perform { model.session.setArrowType(arrowType: a) }
+                }
+            }
+        }
         if st.hasCorners {
             section("Corners", p) {
                 Segmented(options: [(CornerStyle.sharp, "Sharp", "Sharp"), (.round, "Round", "Round")],

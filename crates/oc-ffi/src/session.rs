@@ -64,6 +64,31 @@ impl From<oc_model::Corners> for CornerStyle {
     }
 }
 
+/// Straight or right-angled (elbow) lines and arrows.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrowKind {
+    Straight,
+    Elbow,
+}
+
+impl From<ArrowKind> for oc_model::ArrowType {
+    fn from(a: ArrowKind) -> Self {
+        match a {
+            ArrowKind::Straight => oc_model::ArrowType::Straight,
+            ArrowKind::Elbow => oc_model::ArrowType::Elbow,
+        }
+    }
+}
+
+impl From<oc_model::ArrowType> for ArrowKind {
+    fn from(a: oc_model::ArrowType) -> Self {
+        match a {
+            oc_model::ArrowType::Straight => ArrowKind::Straight,
+            oc_model::ArrowType::Elbow => ArrowKind::Elbow,
+        }
+    }
+}
+
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
     None,
@@ -173,6 +198,9 @@ pub struct EditorState {
     /// The selection (or the tool) has corners to choose (rectangles, diamonds).
     pub has_corners: bool,
     pub corners: CornerStyle,
+    /// The selection (or the tool) is a line or arrow (shows Arrow type).
+    pub has_arrow_type: bool,
+    pub arrow_type: ArrowKind,
     /// The selection holds text (shows the text size row).
     pub has_text: bool,
     /// The selection holds a shape with an inside (shows the fill rows).
@@ -498,6 +526,11 @@ impl CanvasSession {
         } else {
             sel.iter().any(|e| e.kind.has_corners())
         };
+        let has_arrow_type = if sel.is_empty() {
+            matches!(ed.tool, Tool::Arrow | Tool::Line)
+        } else {
+            sel.iter().any(|e| e.is_connector())
+        };
         let title = match sel.as_slice() {
             [] => "Canvas".to_string(),
             [e] => e.kind.name().to_string(),
@@ -510,6 +543,8 @@ impl CanvasSession {
             title,
             has_corners,
             corners: style.corners.into(),
+            has_arrow_type,
+            arrow_type: style.arrow_type.into(),
             has_text,
             has_fill,
             stroke: style.stroke.clone(),
@@ -649,6 +684,10 @@ impl CanvasSession {
 
     pub fn set_look(&self, look: ShapeLook) {
         self.edit(|ed| ed.apply_style("Change Look", |s| s.look = look.into()));
+    }
+
+    pub fn set_arrow_type(&self, arrow_type: ArrowKind) {
+        self.edit(|ed| ed.set_arrow_type(arrow_type.into()));
     }
 
     pub fn set_corners(&self, corners: CornerStyle) {
@@ -801,6 +840,19 @@ impl CanvasSession {
 
     pub fn element_count(&self) -> u64 {
         self.lock().ed.doc.scene.len_live() as u64
+    }
+
+    /// Line and arrow ends bound to shapes, over the whole canvas (self-test).
+    pub fn bound_ends(&self) -> u64 {
+        let s = self.lock();
+        s.ed.doc.scene.live().filter(|e| e.is_connector()).map(|e| e.start_binding.is_some() as u64 + e.end_binding.is_some() as u64).sum()
+    }
+
+    /// World points (x, y, x, y, …) of the topmost line or arrow (self-test).
+    pub fn connector_points(&self) -> Vec<f64> {
+        let s = self.lock();
+        let last = s.ed.doc.scene.live().filter(|e| e.is_connector()).max_by(|a, b| a.z.cmp(&b.z)).cloned();
+        last.map(|e| e.world_points().iter().flat_map(|p| [p.x, p.y]).collect()).unwrap_or_default()
     }
 
     pub fn needs_render(&self) -> bool {

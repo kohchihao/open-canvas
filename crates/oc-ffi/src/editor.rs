@@ -77,6 +77,8 @@ pub enum Handle {
     Rotate,
     Start,
     End,
+    /// The middle segment of an elbow line.
+    Mid,
 }
 
 /// What the pointer is over, for the cursor.
@@ -104,6 +106,7 @@ enum Gesture {
     Resize { handle: Handle, originals: Vec<Element>, frame: Rect, angle: f64, center: Point, grab: Vec2 },
     Rotate { center: Point, start_angle: f64, originals: Vec<Element> },
     Endpoint { end: bool, original: Element },
+    Mid { id: String, seg: oc_model::connect::MidSegment },
     Erase { last: Point },
 }
 
@@ -298,7 +301,13 @@ impl Editor {
         let cam = self.camera;
         match self.frame() {
             None => Vec::new(),
-            Some(Frame::Line { start, end }) => vec![(Handle::Start, cam.to_screen(start)), (Handle::End, cam.to_screen(end))],
+            Some(Frame::Line { start, end }) => {
+                let mut v = vec![(Handle::Start, cam.to_screen(start)), (Handle::End, cam.to_screen(end))];
+                if let Some((m, _)) = self.selected().first().and_then(|e| self.mid_handle(e)) {
+                    v.push((Handle::Mid, cam.to_screen(m)));
+                }
+                v
+            }
             Some(Frame::Box { corners, .. }) => {
                 let c: Vec<Point> = corners.iter().map(|p| cam.to_screen(*p)).collect();
                 let mid = |a: Point, b: Point| a.midpoint(b);
@@ -418,6 +427,11 @@ impl Editor {
             let originals: Vec<Element> = self.selected().into_iter().cloned().collect();
             self.live = originals.iter().map(|e| e.id.clone()).collect();
             match handle {
+                Handle::Mid => {
+                    let Some((_, seg)) = self.mid_handle(&originals[0]) else { return };
+                    self.doc.begin("Edit Line");
+                    self.gesture = Gesture::Mid { id: originals[0].id.clone(), seg };
+                }
                 Handle::Start | Handle::End => {
                     self.doc.begin("Edit Line");
                     self.gesture = Gesture::Endpoint { end: handle == Handle::End, original: originals[0].clone() };
@@ -627,6 +641,17 @@ impl Editor {
                 self.doc.put(e);
                 Gesture::Endpoint { end, original }
             }
+            Gesture::Mid { id, seg } => {
+                if let Some(mut e) = self.doc.scene.get(&id).cloned() {
+                    let v = if seg.moves_x { p.x } else { p.y };
+                    if (seg.hi - seg.lo).abs() > 1e-6 {
+                        e.elbow_mid = Some((v - seg.lo) / (seg.hi - seg.lo));
+                        self.route(&mut e);
+                        self.doc.put(e);
+                    }
+                }
+                Gesture::Mid { id, seg }
+            }
             Gesture::Erase { last } => {
                 self.erase_segment(last, p);
                 Gesture::Erase { last: p }
@@ -747,7 +772,7 @@ impl Editor {
                     }
                 }
             }
-            Gesture::Resize { .. } | Gesture::Rotate { .. } | Gesture::Endpoint { .. } => self.commit(),
+            Gesture::Resize { .. } | Gesture::Rotate { .. } | Gesture::Endpoint { .. } | Gesture::Mid { .. } => self.commit(),
             Gesture::Erase { .. } => {
                 if !self.erasing.is_empty() {
                     self.doc.begin("Erase");

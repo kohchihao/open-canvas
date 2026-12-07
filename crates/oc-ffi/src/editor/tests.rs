@@ -458,3 +458,58 @@ fn duplicates_bind_to_the_copies_when_both_ends_are_copied() {
     let c = e.selected()[0].clone();
     assert!(c.start_binding.is_none() && c.end_binding.is_none());
 }
+
+fn orthogonal(pts: &[Point]) -> bool {
+    pts.windows(2).all(|w| (w[0].x - w[1].x).abs() < 1e-6 || (w[0].y - w[1].y).abs() < 1e-6)
+}
+
+#[test]
+fn elbow_arrows_route_at_right_angles_follow_and_keep_a_dragged_middle() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let b = rect(&mut e, 300.0, 200.0, 100.0, 100.0);
+    let id = arrow(&mut e, (50.0, 50.0), (350.0, 250.0));
+    e.set_arrow_type(oc_model::ArrowType::Elbow);
+    assert_eq!(e.doc.undo_label(), Some("Change Arrow Type"));
+    let l = e.doc.scene.get(&id).unwrap().clone();
+    let pts = l.world_points();
+    assert!(pts.len() >= 3 && orthogonal(&pts), "{pts:?}");
+    // Leaves the first shape's right side and enters the second's left side.
+    assert!((pts[0].x - 104.0).abs() < 0.5, "{pts:?}");
+    assert!((pts[pts.len() - 1].x - 296.0).abs() < 0.5, "{pts:?}");
+    // The middle handle drags the vertical segment; the offset survives a move.
+    let (_, mh) = e.handles().into_iter().find(|(h, _)| *h == Handle::Mid).expect("mid handle");
+    e.pointer_down(mh, false, 0.5, false);
+    e.pointer_up(Point::new(150.0, mh.y), false, 0.5);
+    let pts = e.doc.scene.get(&id).unwrap().world_points();
+    assert!(pts.iter().any(|p| (p.x - 150.0).abs() < 0.5), "{pts:?}");
+    let mid = e.doc.scene.get(&id).unwrap().elbow_mid.unwrap();
+    select(&mut e, &[&b]);
+    e.nudge(0.0, 40.0);
+    let l = e.doc.scene.get(&id).unwrap();
+    assert_eq!(l.elbow_mid, Some(mid));
+    assert!(orthogonal(&l.world_points()) && l.world_points().iter().any(|p| (p.x - 150.0).abs() < 0.5));
+    // Back to straight: two points again.
+    select(&mut e, &[&id]);
+    e.set_arrow_type(oc_model::ArrowType::Straight);
+    assert_eq!(e.doc.scene.get(&id).unwrap().world_points().len(), 2);
+    let _ = a;
+}
+
+#[test]
+fn clicking_an_elbow_segment_selects_the_arrow() {
+    let mut e = ed();
+    rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    rect(&mut e, 300.0, 200.0, 100.0, 100.0);
+    let id = arrow(&mut e, (50.0, 50.0), (350.0, 250.0));
+    e.set_arrow_type(oc_model::ArrowType::Elbow);
+    let pts = e.doc.scene.get(&id).unwrap().world_points();
+    // A point halfway along the longest segment, away from both shapes.
+    let (a, b) = pts.windows(2).map(|w| (w[0], w[1])).max_by(|x, y| x.0.distance(x.1).total_cmp(&y.0.distance(y.1))).unwrap();
+    e.escape();
+    assert!(e.selection.is_empty());
+    let m = a.midpoint(b);
+    e.pointer_down(m, false, 0.5, false);
+    e.pointer_up(m, false, 0.5);
+    assert_eq!(e.selection, vec![id]);
+}

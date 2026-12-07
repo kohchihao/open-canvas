@@ -241,6 +241,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         case .sw: .frameResize(position: .bottomLeft, directions: .all)
         case .rotate: .crosshair
         case .start, .end: .crosshair
+        case .mid: .openHand
         }
     }
 

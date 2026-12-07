@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use oc_model::connect::{self, ElbowEnd};
+use oc_model::connect::{self, ElbowEnd, ElbowRoute, MidSegment};
 use oc_model::kurbo::Point;
 use oc_model::{ArrowType, Binding, Element};
 
@@ -114,22 +114,65 @@ impl Editor {
                 }
                 p
             }
-            ArrowType::Elbow => {
-                let end = |t: Option<&Element>, b: &Option<Binding>, free: Point, other: Point| match (t, b) {
-                    (Some(t), Some(b)) => {
-                        let bbox = t.transform().transform_rect_bbox(t.local_rect());
-                        let side = connect::facing_side(bbox, other);
-                        let at = connect::focus_point(t, b.focus);
-                        ElbowEnd { point: connect::side_point(bbox, side, at, b.gap), dir: side.dir(), bbox: Some(bbox) }
-                    }
-                    _ => ElbowEnd { point: free, dir: connect::axis_dir(other - free), bbox: None },
-                };
-                let s = end(st, &line.start_binding, s_free, e_ref);
-                let e = end(et, &line.end_binding, e_free, s_ref);
-                connect::elbow(s, e, line.elbow_mid).points
-            }
+            ArrowType::Elbow => match self.elbow_route(line) {
+                Some(r) => r.points,
+                None => return,
+            },
         };
         line.set_world_points(&new);
+    }
+
+    /// The elbow route `line` takes between its ends (bound or free) as they are now.
+    pub(super) fn elbow_route(&self, line: &Element) -> Option<ElbowRoute> {
+        let pts = line.world_points();
+        if pts.len() < 2 {
+            return None;
+        }
+        let (s_free, e_free) = (pts[0], pts[pts.len() - 1]);
+        let st = self.target(&line.start_binding).zip(line.start_binding.as_ref());
+        let et = self.target(&line.end_binding).zip(line.end_binding.as_ref());
+        let s_ref = st.map_or(s_free, |(t, b)| connect::focus_point(t, b.focus));
+        let e_ref = et.map_or(e_free, |(t, b)| connect::focus_point(t, b.focus));
+        let end = |bound: Option<(&Element, &Binding)>, free: Point, other: Point| match bound {
+            Some((t, b)) => {
+                let bbox = t.transform().transform_rect_bbox(t.local_rect());
+                let side = connect::facing_side(bbox, other);
+                let at = connect::focus_point(t, b.focus);
+                ElbowEnd { point: connect::side_point(bbox, side, at, b.gap), dir: side.dir(), bbox: Some(bbox) }
+            }
+            None => ElbowEnd { point: free, dir: connect::axis_dir(other - free), bbox: None },
+        };
+        Some(connect::elbow(end(st, s_free, e_ref), end(et, e_free, s_ref), line.elbow_mid))
+    }
+
+    /// The draggable middle segment of a selected elbow line: its handle in world units.
+    pub(super) fn mid_handle(&self, line: &Element) -> Option<(Point, MidSegment)> {
+        if !line.is_connector() || line.style.arrow_type != ArrowType::Elbow {
+            return None;
+        }
+        let r = self.elbow_route(line)?;
+        let m = r.mid?;
+        let (a, b) = (*r.points.get(m.index)?, *r.points.get(m.index + 1)?);
+        Some((a.midpoint(b), m))
+    }
+
+    /// Changes the selected lines to straight or elbow, re-routing them (one undo step).
+    pub fn set_arrow_type(&mut self, t: ArrowType) {
+        self.style.arrow_type = t;
+        let sel: Vec<Element> = self.selected().into_iter().filter(|e| e.is_connector()).cloned().collect();
+        if !sel.is_empty() {
+            self.doc.begin("Change Arrow Type");
+            for mut e in sel {
+                e.style.arrow_type = t;
+                e.elbow_mid = None;
+                let p = e.world_points();
+                e.set_world_points(&[p[0], p[p.len() - 1]]);
+                self.route(&mut e);
+                self.doc.put(e);
+            }
+            self.commit();
+        }
+        self.touch_ui();
     }
 
     /// Re-routes `line` and puts it, drawing it live while a gesture runs.
