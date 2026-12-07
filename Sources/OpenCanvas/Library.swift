@@ -13,6 +13,9 @@ extension CanvasModel {
             spaceId = try session.currentSpaceId()
             canvasId = session.currentCanvasId()
             canvases = try session.canvases(spaceId: spaceId)
+            var all: [String: [CanvasRecord]] = [:]
+            for sp in spaces { all[sp.id] = sp.id == spaceId ? canvases : try session.canvases(spaceId: sp.id) }
+            canvasesBySpace = all
         } catch {
             storeWarning = "The library could not be read (\(error))."
         }
@@ -45,6 +48,15 @@ extension CanvasModel {
         guard let s = currentSpace else { return }
         library { try session.setSpaceStyle(id: s.id, color: hex, icon: s.icon) }
     }
+    /// Drag a Space icon in the Space bar to a new place.
+    func moveSpace(_ id: String, to index: Int) {
+        var ids = spaces.map(\.id)
+        guard let from = ids.firstIndex(of: id) else { return }
+        ids.remove(at: from)
+        ids.insert(id, at: min(index, ids.count))
+        library { try session.reorderSpaces(ids: ids) }
+    }
+
     /// ⌃1–9: the nth Space.
     func openSpace(at index: Int) {
         if spaces.indices.contains(index) { openSpace(spaces[index].id) }
@@ -59,19 +71,17 @@ enum SpaceColors {
     ]
 }
 
-/// The floating sidebar of the "Canvas editor" mockup: the Space, a search field, and the
-/// Space's canvases (pinned first). New Canvas and New Space live in the File menu.
+/// The floating sidebar of the "Canvas editor" mockup: the traffic-light row with Hide Sidebar,
+/// one page per Space (its name, a search field, and its canvases, pinned first), and the Space bar.
+/// A two-finger swipe slides between Space pages (`SpacePager`). New Canvas and New Space live in
+/// the File menu.
 struct SidebarView: View {
     @Bindable var model: CanvasModel
     @Environment(\.colorScheme) private var scheme
-    @State private var search = ""
-    @State private var renaming: String?
-    @State private var draft = ""
-    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         let p = Palette.of(scheme)
-        let accent = Color(hex: model.currentSpace?.color ?? model.title.spaceColor)
+        let pager = model.pager
         VStack(alignment: .leading, spacing: 0) {
             // Top row: the traffic lights sit at its left; Hide Sidebar at its right.
             HStack {
@@ -84,7 +94,67 @@ struct SidebarView: View {
                 .help("Hide the sidebar (⌃⌘S)")
                 .accessibilityLabel("Hide Sidebar")
             }
+            .padding(.trailing, Space.s)
             .frame(height: 44)
+            GeometryReader { geo in
+                ZStack(alignment: .top) {
+                    ForEach(pages, id: \.id) { page in
+                        if let space = model.spaces.first(where: { $0.id == page.id }) {
+                            SpacePage(model: model, space: space, current: page.current, palette: p)
+                                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                                .offset(x: page.current ? 0 : pager.neighborSide * geo.size.width)
+                                .allowsHitTesting(page.current)
+                        }
+                    }
+                }
+                .offset(x: pager.offset)
+                .onChange(of: geo.size.width, initial: true) { pager.width = max(1, geo.size.width) }
+            }
+            .clipped()
+            SpaceBar(model: model, palette: p)
+                .padding(.horizontal, Space.s)
+                .padding(.top, Space.s)
+        }
+        .padding(.bottom, Space.s)
+        .background {
+            SpaceTint(color: Color(hex: color(of: pager.currentID(model: model))),
+                      other: pager.neighborID.map { Color(hex: color(of: $0)) }, progress: pager.progress)
+        }
+        .floating(RoundedRectangle(cornerRadius: Space.panelRadius, style: .continuous), p, panel: true)
+        .background(SwipeCatcher { event, inside in pager.handle(event, inside: inside, model: model) })
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sidebar")
+    }
+
+    private func color(of id: String) -> String {
+        model.spaces.first { $0.id == id }?.color ?? model.title.spaceColor
+    }
+
+    private var pages: [(id: String, current: Bool)] {
+        let current = model.pager.currentID(model: model)
+        var out = [(id: current, current: true)]
+        if let n = model.pager.neighborID, n != current { out.append((n, false)) }
+        return out
+    }
+}
+
+/// One Space's page in the sidebar: the Space row (menu), a search field, and its canvases.
+private struct SpacePage: View {
+    @Bindable var model: CanvasModel
+    let space: SpaceRecord
+    let current: Bool
+    let palette: Palette
+    @State private var search = ""
+    @State private var renaming: String?
+    @State private var draft = ""
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        let p = palette
+        let accent = Color(hex: space.color)
+        let all = model.canvasesBySpace[space.id] ?? []
+        let shown = all.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        VStack(alignment: .leading, spacing: 0) {
             spaceRow(p, accent)
                 .padding(.horizontal, Space.s)
                 .padding(.bottom, Space.m)
@@ -98,7 +168,6 @@ struct SidebarView: View {
                 .padding(.bottom, Space.m)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    let shown = model.canvases.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
                     let pinned = shown.filter(\.pinned)
                     if !pinned.isEmpty {
                         sectionLabel("Pinned", p)
@@ -115,16 +184,7 @@ struct SidebarView: View {
                 .padding(.horizontal, Space.s)
             }
             .scrollEdgeEffectHidden(true, for: .all)
-            SpaceBar(model: model, palette: p)
-                .padding(.top, Space.s)
         }
-        .padding(.bottom, Space.s)
-        .background {
-            RoundedRectangle(cornerRadius: Space.panelRadius, style: .continuous).fill(accent.opacity(0.05))
-        }
-        .floating(RoundedRectangle(cornerRadius: Space.panelRadius, style: .continuous), p, panel: true)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sidebar")
     }
 
     private func spaceRow(_ p: Palette, _ accent: Color) -> some View {
@@ -139,8 +199,8 @@ struct SidebarView: View {
             Divider()
             Button("New Space") { model.newSpace() }
             Button("Rename Space…") {
-                draft = model.currentSpace?.name ?? ""
-                renaming = model.spaceId
+                draft = space.name
+                renaming = space.id
             }
             Menu("Colour") {
                 ForEach(SpaceColors.all, id: \.0) { hex, name in
@@ -150,12 +210,11 @@ struct SidebarView: View {
         } label: {
             HStack(spacing: Space.s) {
                 RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent).frame(width: 24, height: 24)
-                    .overlay { Text(model.currentSpace?.icon ?? "").font(.system(size: 13)) }
-                if renaming == model.spaceId {
-                    renameField(model.spaceId, space: true)
+                    .overlay { SpaceGlyph(icon: space.icon, size: 13).foregroundStyle(.white) }
+                if renaming == space.id {
+                    renameField(space.id, space: true)
                 } else {
-                    Text(model.currentSpace?.name ?? model.title.space)
-                        .font(Fonts.title).foregroundStyle(p.text).lineLimit(1)
+                    Text(space.name).font(Fonts.title).foregroundStyle(p.text).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
@@ -167,7 +226,7 @@ struct SidebarView: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .help("Switch Space")
-        .accessibilityLabel("Space \(model.currentSpace?.name ?? "")")
+        .accessibilityLabel("Space \(space.name)")
     }
 
     private func sectionLabel(_ t: String, _ p: Palette) -> some View {
@@ -176,10 +235,10 @@ struct SidebarView: View {
     }
 
     private func row(_ c: CanvasRecord, _ p: Palette, _ accent: Color) -> some View {
-        let current = c.id == model.canvasId
+        let isOpen = c.id == model.canvasId
         return HStack(spacing: Space.s) {
             Image(systemName: c.pinned ? "pin" : "doc.richtext").font(.system(size: 12))
-                .foregroundStyle(current ? accent : p.secondary).frame(width: 16)
+                .foregroundStyle(isOpen ? accent : p.secondary).frame(width: 16)
             if renaming == c.id {
                 renameField(c.id, space: false)
             } else {
@@ -190,7 +249,7 @@ struct SidebarView: View {
         .padding(.horizontal, Space.s)
         .frame(height: 28)
         .background {
-            if current { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)) }
+            if isOpen { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)) }
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { draft = c.name; renaming = c.id }
@@ -202,7 +261,7 @@ struct SidebarView: View {
             Button("Archive Canvas") { model.archiveCanvas(c.id) }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.openCanvas(c.id) }
     }
 
@@ -217,34 +276,5 @@ struct SidebarView: View {
                 renaming = nil
             }
             .onExitCommand { renaming = nil }
-    }
-}
-
-/// The Space dots at the bottom of the sidebar: one per Space, the current one filled with its
-/// colour. Click (or ⌃1–9) switches; each Space reopens its last canvas.
-struct SpaceBar: View {
-    let model: CanvasModel
-    let palette: Palette
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Spacer()
-            ForEach(Array(model.spaces.enumerated()), id: \.element.id) { i, s in
-                let on = s.id == model.spaceId
-                Button { model.openSpace(s.id) } label: {
-                    Circle()
-                        .fill(on ? Color(hex: s.color) : palette.secondary.opacity(0.4))
-                        .frame(width: on ? 10 : 7, height: on ? 10 : 7)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(i < 9 ? "\(s.name) (⌃\(i + 1))" : s.name)
-                .accessibilityLabel(s.name)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-            Spacer()
-        }
-        .frame(height: 24)
     }
 }

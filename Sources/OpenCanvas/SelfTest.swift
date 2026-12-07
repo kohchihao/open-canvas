@@ -297,6 +297,14 @@ extension CanvasModel {
         check(spaces.count == 2 && spaceId != spaces[0].id && session.elementCount() == 0 && canvases.count == 1,
               "New Space opens with one empty canvas")
         openSpace(at: 0)
+        pager.slideAdjacent(1, model: self)
+        await pause(200)
+        // Mid-slide the neighbour page is in and the canvas has not switched yet.
+        let midOK = pager.neighborID == spaces[1].id && spaceId == spaces[0].id
+        await pause(600)
+        check(midOK && spaceId == spaces[1].id && pager.offset == 0 && pager.neighborID == nil,
+              "a swipe slides to the next Space, switches near the end and lands at rest")
+        openSpace(at: 0)
         check(canvasId == first && session.elementCount() == shapes, "⌃1 goes back to the first Space and its last canvas")
         await pause(300)
         export(dir, "sidebar")

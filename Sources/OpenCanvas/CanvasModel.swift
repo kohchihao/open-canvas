@@ -23,6 +23,9 @@ final class CanvasModel {
     /// The library as the sidebar shows it (see Library.swift).
     var spaces: [SpaceRecord] = []
     var canvases: [CanvasRecord] = []
+    var canvasesBySpace: [String: [CanvasRecord]] = [:]
+    /// Two-finger swipes between Space pages in the sidebar.
+    let pager = SpacePager()
     var spaceId = ""
     var canvasId = ""
     /// The window is in full screen: no traffic lights, and no window toolbar (macOS would draw
