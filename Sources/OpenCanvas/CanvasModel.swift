@@ -18,8 +18,12 @@ final class CanvasModel {
     var title: CanvasTitle
     var zoom = 1.0
     var dark = false
-    var showInspector = true { didSet { updateInsets() } }
-    var showSidebar = true { didSet { updateInsets() } }
+    var showInspector = true { didSet { panelsChanged() } }
+    var showSidebar = true { didSet { panelsChanged() } }
+    /// Focus Mode (⇧⌘F): both panels hidden, a Show Panels capsule brings them back.
+    private(set) var focusMode = false
+    @ObservationIgnored private var panelsBeforeFocus = (sidebar: true, inspector: true)
+    @ObservationIgnored private var changingFocus = false
     /// The library as the sidebar shows it (see Library.swift).
     var spaces: [SpaceRecord] = []
     var canvases: [CanvasRecord] = []
@@ -91,6 +95,27 @@ final class CanvasModel {
 
     /// Tells the core which part of the canvas the side panels cover, so centring and
     /// zooming use the visible area.
+    func setFocusMode(_ on: Bool) {
+        guard on != focusMode else { return }
+        changingFocus = true
+        if on {
+            panelsBeforeFocus = (showSidebar, showInspector)
+            showSidebar = false
+            showInspector = false
+        } else {
+            showSidebar = panelsBeforeFocus.sidebar || !panelsBeforeFocus.inspector
+            showInspector = panelsBeforeFocus.inspector || !panelsBeforeFocus.sidebar
+        }
+        focusMode = on
+        changingFocus = false
+    }
+
+    /// Showing a panel by hand leaves Focus Mode.
+    private func panelsChanged() {
+        if !changingFocus && focusMode && (showSidebar || showInspector) { focusMode = false }
+        updateInsets()
+    }
+
     func updateInsets() {
         let panel = Space.panelWidth + Space.panelInset
         session.setViewInsets(left: showSidebar ? panel : 0, right: showInspector ? panel : 0)

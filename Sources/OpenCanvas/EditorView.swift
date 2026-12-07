@@ -65,6 +65,7 @@ struct EditorView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: model.showInspector)
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: model.showSidebar)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showHome)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: model.focusMode)
         .navigationTitle(model.title.canvas)  // for the Window menu; drawn by the toolbar row
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -109,8 +110,23 @@ struct EditorView: View {
                     HUD(model: model)
                 }
                 Spacer(minLength: 0)
+                if model.focusMode {
+                    Button { model.setFocusMode(false) } label: {
+                        Label("Show Panels", systemImage: "sidebar.squares.left")
+                            .font(Fonts.body)
+                            .foregroundStyle(p.text)
+                            .padding(.horizontal, Space.m)
+                            .frame(height: Space.button.height)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(Space.xs)
+                    .floating(Capsule(), p)
+                    .help("Show the sidebar and the inspector (⇧⌘F)")
+                    .transition(.opacity)
+                }
             }
-            .padding([.leading, .bottom], Space.xl)
+            .padding([.leading, .bottom, .trailing], Space.xl)
         }
         .frame(maxWidth: .infinity)
     }
@@ -130,6 +146,8 @@ struct ToolbarRow: View {
                 if !model.fullScreen {
                     Color.clear.frame(width: Space.trafficLights)
                 }
+            }
+            if !model.showSidebar && !model.focusMode {
                 CapsuleButton(label: "Show Sidebar", help: "Show the sidebar (⌃⌘S)", selected: false, accent: .clear,
                               palette: palette) {
                     model.showSidebar = true
@@ -157,7 +175,7 @@ struct ToolbarRow: View {
                 .layoutPriority(1)
             Spacer(minLength: Space.s)
             ExportCapsule(model: model, palette: palette)
-            if !model.showInspector {
+            if !model.showInspector && !model.focusMode {
                 CapsuleButton(label: "Show Inspector", help: "Show the inspector (⌃⌘I)", selected: false, accent: .clear,
                               palette: palette) {
                     model.showInspector = true

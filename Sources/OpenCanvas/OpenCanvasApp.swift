@@ -93,6 +93,8 @@ struct EditorCommands: Commands {
             Divider()
             Toggle("Show Grid", isOn: Binding(get: { model.showGrid }, set: { model.showGrid = $0 }))
                 .keyboardShortcut("'")
+            Button(model.focusMode ? "Leave Focus Mode" : "Focus Mode") { model.setFocusMode(!model.focusMode) }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             Button(model.showSidebar ? "Hide Sidebar" : "Show Sidebar") { model.showSidebar.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
             Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }

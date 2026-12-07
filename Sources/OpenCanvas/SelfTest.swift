@@ -310,6 +310,15 @@ extension CanvasModel {
         check(showHome && canvases.count == 2 && thumbs == 2, "All Canvases shows both canvases as cards with pictures (\(thumbs))")
         openCanvas(first)
         check(!showHome && canvasId == first, "clicking a card opens its canvas")
+        setFocusMode(true)
+        await pause(700)
+        let hAll = canvasView?.bounds.height ?? 0
+        check(focusMode && !showSidebar && !showInspector
+              && reachesContent(CGPoint(x: w - Space.xl - 40, y: hAll - Space.xl - 18)),
+              "Focus Mode hides both panels; Show Panels takes clicks")
+        setFocusMode(false)
+        await pause(700)
+        check(!focusMode && showSidebar && showInspector, "Show Panels brings both back")
         pager.slideAdjacent(1, model: self)
         await pause(200)
         // Mid-slide the neighbour page is in and the canvas has not switched yet.
