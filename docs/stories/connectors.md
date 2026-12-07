@@ -37,6 +37,11 @@ Geometry in `oc_model::connect` (8 tests), editor rules in `oc-ffi/src/editor/co
       pressing; a line end pressed, drawn or dragged within 14 pt of one lands exactly on it (the
       dot fills). Elsewhere on or near a shape the end binds where it is let go, as before.
       Shift (angle steps) wins over snapping.
+- [x] Scenario test for Marcus's diagram (two boxes into one, elbows out of their bottoms):
+      `scenario_two_boxes_into_one_with_elbows_from_their_bottoms` in editor/tests.rs (snaps,
+      down–across–down, one meeting point, moves, undo, Excalidraw round trip; fails if either the
+      edge-side or the snap fix is removed) and the self-test's "two boxes into one" check (real
+      mouse drags). Picture: docs/snapshots/connectors-elbow-bottom-light.png.
 - [x] Re-routes live while shapes move; the arrowhead follows the last segment.
 - [x] The middle segment has a handle: dragging it moves the segment; the offset is kept (as a
       fraction between the ends) when the shapes move.

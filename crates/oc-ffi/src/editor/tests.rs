@@ -577,6 +577,66 @@ fn aiming_the_arrow_tool_shows_the_shape_and_its_snap_point() {
     assert!(e.bind_hover().is_none());
 }
 
+/// Marcus's diagram (7 Dec): two boxes side by side, a wide "Common pages" box below, and an elbow
+/// arrow from the bottom middle of each top box into the top middle of the wide box. Drawn a little
+/// off the middles; both ends snap, each arrow goes down, across and down, the two meet at one
+/// point, and it all holds when the boxes move, after undo, and through an Excalidraw file.
+#[test]
+fn scenario_two_boxes_into_one_with_elbows_from_their_bottoms() {
+    let mut e = ed();
+    // As in the picture: the wide box sits close under the tall top boxes, so the side of a top
+    // box facing the meeting point is its inner side, not its bottom.
+    let left = rect(&mut e, 0.0, 0.0, 450.0, 300.0);
+    let right = rect(&mut e, 900.0, 0.0, 450.0, 300.0);
+    let common = rect(&mut e, 0.0, 400.0, 1350.0, 200.0);
+    let g = oc_model::connect::GAP;
+    let a1 = arrow(&mut e, (231.0, 306.0), (668.0, 394.0));
+    e.set_arrow_type(oc_model::ArrowType::Elbow);
+    let a2 = arrow(&mut e, (1119.0, 307.0), (681.0, 393.0));
+    e.set_arrow_type(oc_model::ArrowType::Elbow);
+
+    let check = |e: &Editor, dx_left: f64, dy_common: f64| {
+        let meet = Point::new(675.0, 400.0 + dy_common - g);
+        for (id, from, x) in [(&a1, &left, 225.0 + dx_left), (&a2, &right, 1125.0)] {
+            let l = e.doc.scene.get(id).unwrap();
+            let sb = l.start_binding.as_ref().expect("start bound");
+            let eb = l.end_binding.as_ref().expect("end bound");
+            assert_eq!((sb.element_id.as_str(), sb.focus), (from.as_str(), [0.5, 1.0]), "{id}: bottom middle");
+            assert_eq!((eb.element_id.as_str(), eb.focus), (common.as_str(), [0.5, 0.0]), "{id}: top middle");
+            let p = l.world_points();
+            assert!(orthogonal(&p) && p.len() == 4, "{id}: down, across, down: {p:?}");
+            assert!((p[0] - Point::new(x, 300.0 + g)).hypot() < 1e-6, "{id}: out of the bottom middle: {p:?}");
+            assert!((p[1].x - p[0].x).abs() < 1e-6 && p[1].y > p[0].y, "{id}: first leg down: {p:?}");
+            assert!((p[2].y - p[1].y).abs() < 1e-6, "{id}: across: {p:?}");
+            assert!((p[3] - meet).hypot() < 1e-6 && (p[2].x - p[3].x).abs() < 1e-6 && p[2].y < p[3].y,
+                    "{id}: down into the top middle: {p:?}");
+        }
+        // The two cross at the same height, so they join into one line, as in the picture.
+        let y = |id: &String| e.doc.scene.get(id).unwrap().world_points()[1].y;
+        assert!((y(&a1) - y(&a2)).abs() < 1e-6);
+    };
+    check(&e, 0.0, 0.0);
+    // Moving the wide box down and the left box right: the arrows follow and keep their shape.
+    select(&mut e, &[&common]);
+    e.nudge(0.0, 60.0);
+    check(&e, 0.0, 60.0);
+    select(&mut e, &[&left]);
+    e.nudge(50.0, 0.0);
+    check(&e, 50.0, 60.0);
+    e.undo();
+    e.undo();
+    check(&e, 0.0, 0.0);
+    // Out to Excalidraw and back: the ends stay on the same middles.
+    let elements: Vec<Element> = e.doc.scene.live().cloned().collect();
+    let back = crate::excalidraw::import(crate::excalidraw::export(&elements, |_| None).as_bytes()).unwrap();
+    for id in [&a1, &a2] {
+        let l = back.elements.iter().find(|x| &x.id == id).unwrap();
+        assert_eq!(l.start_binding.as_ref().unwrap().focus, [0.5, 1.0]);
+        assert_eq!(l.end_binding.as_ref().unwrap().focus, [0.5, 0.0]);
+        assert_eq!(l.style.arrow_type, oc_model::ArrowType::Elbow);
+    }
+}
+
 #[test]
 fn clicking_an_elbow_segment_selects_the_arrow() {
     let mut e = ed();

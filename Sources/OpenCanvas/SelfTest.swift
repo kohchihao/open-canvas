@@ -433,9 +433,25 @@ extension CanvasModel {
         let entersDown = dp.count >= 4 && abs(dp[dp.count - 1].x - dp[dp.count - 2].x) < 0.01 && dp[dp.count - 1].y > dp[dp.count - 2].y
         check(leavesDown && entersDown && session.boundEnds() >= 2,
               "an elbow arrow drawn from a shape's bottom edge leaves it downwards and enters the shape below from the top (\(dp.map { "(\(Int($0.x)),\(Int($0.y)))" }.joined(separator: " ")))")
+        // Marcus's whole picture: a second box beside the first, its arrow from its bottom middle
+        // into the same top middle; the two meet at one point and cross at one height.
+        tool = .rectangle
+        await drag(line(CGPoint(x: 1180, y: 140), CGPoint(x: 1340, y: 220)))
+        let bc = session.selectionBounds()
+        let midC = (bc[0] + bc[2]) / 2
+        tool = .arrow
+        await drag(line(view(midC - 6, bc[3] + 7), view(midB + 9, bb[1] - 6)))
+        perform { session.setArrowType(arrowType: .elbow) }
+        let down2 = session.connectorPoints()
+        let dq = stride(from: 0, to: down2.count - 1, by: 2).map { CGPoint(x: down2[$0], y: down2[$0 + 1]) }
+        let same = { (a: CGPoint?, b: CGPoint?) in a != nil && b != nil && abs(a!.x - b!.x) < 0.01 && abs(a!.y - b!.y) < 0.01 }
+        let shape2 = dq.count == 4 && abs(dq[0].x - midC) < 0.01 && abs(dq[0].x - dq[1].x) < 0.01 && dq[1].y > dq[0].y
+            && abs(dq[2].x - dq[3].x) < 0.01 && dq[3].y > dq[2].y
+        check(shape2 && same(dq.last, dp.last) && dp.count == 4 && abs(dq[1].y - dp[1].y) < 0.01,
+              "two boxes into one (Marcus's picture): both arrows leave their box's bottom middle, meet at the top middle below, and cross at one height (\(dq.map { "(\(Int($0.x)),\(Int($0.y)))" }.joined(separator: " ")))")
         perform { session.escape() }
         export(dir, "elbow-bottom")
-        for _ in 0..<4 { undo() }  // arrow type, arrow, two boxes: the canvas is as it was
+        for _ in 0..<7 { undo() }  // 2 arrow types, 2 arrows, 3 boxes: the canvas is as it was
         // Snap to grid: a sloppy rectangle lands on the 20 pt grid; ⌘ (bypass) leaves it as drawn.
         session.setSnap(on: true)
         tool = .rectangle
