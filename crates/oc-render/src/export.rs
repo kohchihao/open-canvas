@@ -161,6 +161,32 @@ pub fn embed_text(png: &[u8], keyword: &str, text: &str) -> Vec<u8> {
     out
 }
 
+/// `png` with a tEXt chunk `keyword` = `text` (Latin-1 bytes) before its end, where Excalidraw
+/// puts and looks for its scene.
+pub fn embed_latin1_text(png: &[u8], keyword: &str, text: &[u8]) -> Vec<u8> {
+    let Some(list) = chunks(png) else { return png.to_vec() };
+    let mut data = keyword.as_bytes().to_vec();
+    data.push(0);
+    data.extend_from_slice(text);
+    let mut out = Vec::with_capacity(png.len() + data.len() + 12);
+    out.extend_from_slice(SIGNATURE);
+    let mut put = |ty: &[u8], d: &[u8]| {
+        out.extend_from_slice(&(d.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(ty);
+        out.extend_from_slice(d);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    };
+    for (ty, d) in list {
+        if &ty == b"IEND" {
+            put(b"tEXt", &data);
+        }
+        put(&ty, d);
+    }
+    out
+}
+
 /// The text of the first uncompressed iTXt (or tEXt) chunk named `keyword`.
 pub fn read_text(png: &[u8], keyword: &str) -> Option<String> {
     for (ty, d) in chunks(png)? {

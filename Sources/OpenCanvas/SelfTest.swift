@@ -501,7 +501,7 @@ extension CanvasModel {
               && arrange == ["]", "]", "[", "["] && !editTitles.contains("Group") && locked,
               "Object menu holds Group, Frame, Arrange (⌘] ⌘[), Align, Distribute and Lock (⌘L) (\(titles), \(arrange))")
         // SVG: the whole canvas as well-formed SVG with the picture embedded and the frame clipped.
-        let svg = session.svgData(options: SvgOptions(selectionOnly: false, background: true, dark: false))
+        let svg = session.svgData(options: SvgOptions(selectionOnly: false, background: true, dark: false, embedScene: false))
         try? Data(svg.utf8).write(to: URL(fileURLWithPath: "\(dir)/canvas.svg"))
         let xml = try? XMLDocument(xmlString: svg, options: [])
         check(xml?.rootElement()?.name == "svg" && svg.contains("<image") && svg.contains("data:image/png;base64,")
@@ -514,6 +514,19 @@ extension CanvasModel {
         let dropped = editable.map { insertDropped(data: $0, at: CGPoint(x: 500, y: 400)) } ?? false
         check(carried && dropped && session.elementCount() == count * 2 && state.selectionCount == count && state.undoLabel == "Paste",
               "a PNG exported Editable drops back in as \(session.elementCount() - count) editable shapes (want \(count))")
+        undo()
+        // Editable SVG and PNG carry the drawing twice: for OpenCanvas (lossless) and for Excalidraw.
+        let esvg = Data(session.svgData(options: SvgOptions(selectionOnly: false, background: true, dark: false, embedScene: true)).utf8)
+        try? esvg.write(to: URL(fileURLWithPath: "\(dir)/editable.svg"))
+        let ours = session.sceneInPng(png: esvg) != nil
+        let theirs = session.convertExcalidraw(bytes: esvg)
+        let pngTheirs = editable.flatMap { session.convertExcalidraw(bytes: $0) }
+        let svgXML = (try? XMLDocument(data: esvg, options: [])) != nil
+        let before3 = session.elementCount()
+        let droppedSVG = insertDropped(data: esvg, at: CGPoint(x: 500, y: 400))
+        check(ours && svgXML && theirs?.shapes == count + 1 && pngTheirs?.shapes == count + 1
+              && droppedSVG && session.elementCount() == before3 + count,
+              "an SVG exported Editable reopens in OpenCanvas and carries an Excalidraw scene (PNG too) (\(theirs?.shapes ?? 0), \(pngTheirs?.shapes ?? 0), want \(count + 1))")
         undo()
         // .ocanvas: the canvas round-trips through a file into a new canvas, pictures included.
         let doc = session.sceneJson(selectionOnly: false)

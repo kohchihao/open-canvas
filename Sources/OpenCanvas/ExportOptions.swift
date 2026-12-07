@@ -15,11 +15,11 @@ final class PNGExportOptionsView: NSView {
         scale.selectItem(at: Self.saved("pngScale", 2) - 1)
         background.state = Self.saved("pngBackground", 1) == 1 ? .on : .off
         embed.state = Self.saved("pngEmbedScene", 1) == 1 ? .on : .off
-        embed.toolTip = "Keep the shapes inside the PNG, so dropping or importing it into OpenCanvas brings them back editable"
+        embed.toolTip = "Keep the shapes inside the file, so OpenCanvas and Excalidraw open it as an editable drawing"
         look.addItems(withTitles: ["Light", "Dark"])
         look.selectItem(at: dark ? 1 : 0)
         let views: [NSView] = svg
-            ? [background, NSTextField(labelWithString: "Appearance:"), look]
+            ? [background, NSTextField(labelWithString: "Appearance:"), look, embed]
             : [NSTextField(labelWithString: "Scale:"), scale, background,
                NSTextField(labelWithString: "Appearance:"), look, embed]
         let row = NSStackView(views: views)
@@ -56,6 +56,8 @@ final class PNGExportOptionsView: NSView {
 
     func svgOptions(selectionOnly: Bool) -> SvgOptions {
         UserDefaults.standard.set(background.state == .on ? 1 : 0, forKey: "pngBackground")
-        return SvgOptions(selectionOnly: selectionOnly, background: background.state == .on, dark: look.indexOfSelectedItem == 1)
+        UserDefaults.standard.set(embed.state == .on ? 1 : 0, forKey: "pngEmbedScene")
+        return SvgOptions(selectionOnly: selectionOnly, background: background.state == .on, dark: look.indexOfSelectedItem == 1,
+                          embedScene: embed.state == .on)
     }
 }

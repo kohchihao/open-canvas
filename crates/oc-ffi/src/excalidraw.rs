@@ -12,8 +12,43 @@ use oc_model::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, Stro
 use oc_render::text;
 use serde_json::{Value, json};
 
-/// The PNG text chunk Excalidraw keeps its scene in.
+/// Excalidraw's MIME type: the PNG text chunk keyword and the SVG payload type.
 pub const PNG_KEYWORD: &str = "application/vnd.excalidraw+json";
+const SVG_START: &str = "<!-- payload-start -->";
+const SVG_END: &str = "<!-- payload-end -->";
+
+/// Excalidraw's `encode`: `{"version":"1","encoding":"bstring","compressed":true,"encoded":…}`
+/// with the zlib bytes of `text` as a byte string (one char per byte).
+pub fn encode_payload(text: &str) -> String {
+    let z = miniz_oxide::deflate::compress_to_vec_zlib(text.as_bytes(), 6);
+    let encoded: String = z.iter().map(|&b| b as char).collect();
+    json!({ "version": "1", "encoding": "bstring", "compressed": true, "encoded": encoded }).to_string()
+}
+
+/// A string whose chars are all ≤ U+00FF as bytes (Excalidraw's byte strings, PNG tEXt).
+pub fn latin1(s: &str) -> Vec<u8> {
+    s.chars().map(|c| c as u32 as u8).collect()
+}
+
+/// What Excalidraw's SVG export puts inside `<metadata>` when "Embed scene" is on.
+pub fn svg_payload(scene: &str) -> String {
+    let b64 = base64_encode(&latin1(&encode_payload(scene)));
+    format!("<!-- payload-type:{PNG_KEYWORD} --><!-- payload-version:2 -->{SVG_START}{b64}{SVG_END}")
+}
+
+/// The scene text inside an Excalidraw SVG.
+fn svg_scene(svg: &str) -> Option<String> {
+    if !svg.contains(&format!("payload-type:{PNG_KEYWORD}")) {
+        return None;
+    }
+    let start = svg.find(SVG_START)? + SVG_START.len();
+    let end = start + svg[start..].find(SVG_END)?;
+    let bytes = base64_decode(svg[start..end].trim())?;
+    // Version 1 wrote UTF-8, version 2 a byte string.
+    let v1 = !svg.contains("<!-- payload-version:") || svg.contains("<!-- payload-version:1 -->");
+    let text = if v1 { String::from_utf8(bytes).ok()? } else { bytes.iter().map(|&b| b as char).collect() };
+    unwrap_png_payload(&text)
+}
 
 /// An imported Excalidraw scene.
 pub struct Imported {
@@ -71,7 +106,10 @@ fn settle(e: &mut Element) {
 pub fn import(bytes: &[u8]) -> Option<Imported> {
     let text = match oc_render::export::read_text(bytes, PNG_KEYWORD) {
         Some(t) => unwrap_png_payload(&t)?,
-        None => String::from_utf8(bytes.to_vec()).ok()?,
+        None => {
+            let t = String::from_utf8(bytes.to_vec()).ok()?;
+            if t.trim_start().starts_with('<') { svg_scene(&t)? } else { t }
+        }
     };
     let root: Value = serde_json::from_str(&text).ok()?;
     let ty = s(&root, "type")?;
@@ -487,7 +525,11 @@ pub fn export(elements: &[Element], mut file: impl FnMut(&str) -> Option<(String
                 m.insert("endArrowhead".into(), if arrow { json!("arrow") } else { Value::Null });
                 m.insert("elbowed".into(), json!(elbow));
                 if elbow {
+                    // As Excalidraw's own elbow arrows: no fixed segments, ends not special.
                     m.insert("roundness".into(), Value::Null);
+                    m.insert("fixedSegments".into(), Value::Null);
+                    m.insert("startIsSpecial".into(), Value::Null);
+                    m.insert("endIsSpecial".into(), Value::Null);
                 }
                 out.push(Value::Object(m));
             }
@@ -684,5 +726,36 @@ mod tests {
             .png;
         let png = oc_render::export::embed_text(&png, PNG_KEYWORD, &payload);
         assert_eq!(import(&png).unwrap().elements.len(), 6);
+    }
+
+    /// Built as Excalidraw's exportToSvg with "Embed scene" writes it (encode.ts, export.ts).
+    fn excalidraw_svg(scene: &str, version2: bool) -> String {
+        let payload = if version2 {
+            base64_encode(&latin1(&encode_payload(scene)))
+        } else {
+            let p = json!({ "version": "1", "encoding": "bstring", "compressed": false, "encoded": scene }).to_string();
+            base64_encode(p.as_bytes())
+        };
+        let version = if version2 { "<!-- payload-version:2 -->" } else { "" };
+        format!(
+            "<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\">\
+             <!-- svg-source:excalidraw --><metadata><!-- payload-type:application/vnd.excalidraw+json -->{version}\
+             <!-- payload-start -->{payload}<!-- payload-end --></metadata><defs></defs><rect/></svg>"
+        )
+    }
+
+    #[test]
+    fn excalidraw_svgs_carry_their_scene() {
+        for v2 in [true, false] {
+            let i = import(excalidraw_svg(SAMPLE, v2).as_bytes()).unwrap();
+            assert_eq!(i.elements.len(), 6, "version 2: {v2}");
+        }
+        assert!(import(b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>").is_none());
+        // Ours: export -> payload -> import gives the same shapes.
+        let shapes = import(SAMPLE.as_bytes()).unwrap().elements;
+        let doc = export(&shapes, |id| (id == "file1").then(|| ("image/png".into(), vec![1, 2, 3])));
+        let svg = format!("<svg><metadata>{}</metadata></svg>", svg_payload(&doc));
+        let back = import(svg.as_bytes()).unwrap();
+        assert_eq!(back.elements.len(), shapes.len());
     }
 }

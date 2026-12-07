@@ -211,12 +211,19 @@ pub struct ConvertedScene {
     pub skipped: Vec<String>,
 }
 
+/// Where an SVG keeps its OpenCanvas scene (Excalidraw's markers stay free for its own copy).
+const OURS_TYPE: &str = "<!-- payload-type:application/vnd.opencanvas+json -->";
+const OURS_START: &str = "<!-- opencanvas-payload-start -->";
+const OURS_END: &str = "<!-- opencanvas-payload-end -->";
+
 /// What an SVG export draws and how.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct SvgOptions {
     pub selection_only: bool,
     pub background: bool,
     pub dark: bool,
+    /// Put the shapes inside (for OpenCanvas and for Excalidraw) so it reopens editable.
+    pub embed_scene: bool,
 }
 
 /// What the inspector and menus show.
@@ -360,6 +367,12 @@ impl CanvasSession {
             Scene::from_elements(sel.clone()).bounds().unwrap_or(Rect::new(0.0, 0.0, 100.0, 100.0)).inflate(20.0, 20.0)
         });
         (sel, bounds)
+    }
+
+    /// `.excalidraw` JSON of `elements` with the pictures they use.
+    fn excalidraw_of(&self, elements: &[oc_model::Element]) -> String {
+        let store = self.store().ok();
+        crate::excalidraw::export(elements, |id| store.as_ref()?.asset(id).ok().flatten())
     }
 
     /// `.ocanvas` JSON of `elements` with the pictures they use.
@@ -1147,13 +1160,18 @@ impl CanvasSession {
     pub fn png_data(&self, options: PngOptions) -> Result<Vec<u8>, CanvasError> {
         let theme = if options.dark { Theme::Dark } else { Theme::Light };
         let (part, bounds) = self.export_part(options.selection_only);
-        let scene = options.embed_scene.then(|| self.scene_file(part.clone()).to_json());
+        let scene = options.embed_scene.then(|| (self.scene_file(part.clone()).to_json(), self.excalidraw_of(&part)));
         let model = Scene::from_elements(part);
         let mut s = self.lock();
         let out = oc_render::export::render_png_rect(&model, &mut s.renderer, options.scale, bounds, theme, options.background)
             .map_err(CanvasError::Export)?;
         Ok(match scene {
-            Some(json) => oc_render::export::embed_text(&out.png, oc_model::exchange::PNG_KEYWORD, &json),
+            // Ours (lossless) after the header; Excalidraw's where it looks for it.
+            Some((ours, theirs)) => {
+                let png = oc_render::export::embed_text(&out.png, oc_model::exchange::PNG_KEYWORD, &ours);
+                let payload = crate::excalidraw::latin1(&crate::excalidraw::encode_payload(&theirs));
+                oc_render::export::embed_latin1_text(&png, crate::excalidraw::PNG_KEYWORD, &payload)
+            }
             None => out.png,
         })
     }
@@ -1164,15 +1182,28 @@ impl CanvasSession {
         let theme = if options.dark { Theme::Dark } else { Theme::Light };
         let (part, bounds) = self.export_part(options.selection_only);
         let file = self.scene_file(part.clone());
-        let mut s = self.lock();
+        let s = self.lock();
         let mut images = HashMap::new();
         for (id, f) in &file.files {
             if let Some(b) = s.renderer.image(id) {
                 images.insert(oc_render::svg::SvgPainter::key(&b), format!("data:{};base64,{}", f.mime, f.data));
             }
         }
+        drop(s);
+        let metadata = options.embed_scene.then(|| {
+            let ours = oc_model::exchange::base64_encode(file.to_json().as_bytes());
+            format!(
+                "<metadata>{OURS_TYPE}{OURS_START}{ours}{OURS_END}{}</metadata>\n",
+                crate::excalidraw::svg_payload(&self.excalidraw_of(&part))
+            )
+        });
         let model = Scene::from_elements(part);
-        oc_render::svg::render_svg(&model, &mut s.renderer, bounds, theme, options.background, images)
+        let mut s = self.lock();
+        let svg = oc_render::svg::render_svg(&model, &mut s.renderer, bounds, theme, options.background, images);
+        match metadata {
+            Some(m) => svg.replacen("<!-- svg-source:opencanvas -->\n", &format!("<!-- svg-source:opencanvas -->\n{m}"), 1),
+            None => svg,
+        }
     }
 
     /// The selection (or the whole canvas) as an `.ocanvas` document.
@@ -1200,9 +1231,18 @@ impl CanvasSession {
         Some(ConvertedScene { json: file.to_json(), shapes: file.elements.len() as u64, skipped })
     }
 
-    /// The `.ocanvas` document inside a PNG exported with the scene, if there is one.
+    /// The `.ocanvas` document inside a PNG or SVG exported from OpenCanvas with the scene, if
+    /// there is one.
     pub fn scene_in_png(&self, png: Vec<u8>) -> Option<String> {
-        let text = oc_render::export::read_text(&png, oc_model::exchange::PNG_KEYWORD)?;
+        let text = match oc_render::export::read_text(&png, oc_model::exchange::PNG_KEYWORD) {
+            Some(t) => t,
+            None => {
+                let svg = std::str::from_utf8(&png).ok()?;
+                let start = svg.find(OURS_START)? + OURS_START.len();
+                let end = start + svg[start..].find(OURS_END)?;
+                String::from_utf8(oc_model::exchange::base64_decode(&svg[start..end])?).ok()?
+            }
+        };
         oc_model::exchange::SceneFile::from_json(&text).map(|_| text)
     }
 

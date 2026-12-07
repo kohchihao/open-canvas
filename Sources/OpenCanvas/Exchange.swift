@@ -9,7 +9,7 @@ extension CanvasModel {
     static let svgPasteboardType = NSPasteboard.PasteboardType("public.svg-image")
 
     /// What can be dropped or pasted onto the canvas as a file.
-    static var droppableTypes: [UTType] { DecodedImage.types + [ocanvasType, excalidrawType] }
+    static var droppableTypes: [UTType] { DecodedImage.types + [ocanvasType, excalidrawType, .svg] }
 
     /// The scene in `data` as an `.ocanvas` document, with what didn't come across: an `.ocanvas`
     /// file, a PNG exported Editable, or an Excalidraw file, clipboard text or PNG.
@@ -94,7 +94,8 @@ extension CanvasModel {
     /// Edit › Copy as SVG: the selection (or the whole canvas) as SVG markup on the pasteboard.
     func copyAsSVG() {
         canvasView?.commitText()
-        let svg = session.svgData(options: SvgOptions(selectionOnly: state.selectionCount > 0, background: false, dark: isDark))
+        let svg = session.svgData(options: SvgOptions(selectionOnly: state.selectionCount > 0, background: false, dark: isDark,
+                                                      embedScene: false))
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setData(Data(svg.utf8), forType: Self.svgPasteboardType)
@@ -121,9 +122,9 @@ extension CanvasModel {
     func importFile() {
         canvasView?.commitText()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.ocanvasType, Self.excalidrawType, .png]
+        panel.allowedContentTypes = [Self.ocanvasType, Self.excalidrawType, .png, .svg]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose an OpenCanvas or Excalidraw file, or a PNG exported from either with its scene, to open as a new canvas."
+        panel.message = "Choose an OpenCanvas or Excalidraw file, or a PNG or SVG exported from either with its scene, to open as a new canvas."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importFile(at: url)
     }
@@ -133,8 +134,8 @@ extension CanvasModel {
         guard let data = try? Data(contentsOf: url), let scene = sceneDocument(in: data) else {
             let a = NSAlert()
             a.messageText = "“\(url.lastPathComponent)” can’t be opened."
-            a.informativeText = url.pathExtension.lowercased() == "png"
-                ? "This picture doesn’t carry a drawing (export it from OpenCanvas with Editable on, or from Excalidraw with Embed scene). Drop it on a canvas to add it as a picture."
+            a.informativeText = ["png", "svg"].contains(url.pathExtension.lowercased())
+                ? "This picture doesn’t carry a drawing (export it from OpenCanvas with Editable on, or from Excalidraw with Embed scene). PNGs can be dropped on a canvas as a picture."
                 : "It isn’t an OpenCanvas or Excalidraw file."
             a.runModal()
             return
