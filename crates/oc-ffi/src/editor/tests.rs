@@ -500,6 +500,33 @@ fn elbow_arrows_route_at_right_angles_follow_and_keep_a_dragged_middle() {
 }
 
 #[test]
+fn elbow_arrows_leave_through_the_edge_they_start_on() {
+    // Marcus's layout: two boxes side by side, one wide box below; arrows drawn from the bottom
+    // edges of the top boxes to the top edge of the bottom one go down, across and down.
+    let mut e = ed();
+    rect(&mut e, 0.0, 0.0, 200.0, 100.0);
+    rect(&mut e, 600.0, 0.0, 200.0, 100.0);
+    rect(&mut e, 0.0, 300.0, 800.0, 100.0);
+    for from in [(100.0, 100.0), (700.0, 100.0)] {
+        let id = arrow(&mut e, from, (400.0, 300.0));
+        e.set_arrow_type(oc_model::ArrowType::Elbow);
+        let pts = e.doc.scene.get(&id).unwrap().world_points();
+        assert!(orthogonal(&pts), "{pts:?}");
+        let (first, last) = (pts[0], pts[pts.len() - 1]);
+        assert!((first.y - 104.0).abs() < 0.5 && (first.x - from.0).abs() < 0.5, "leaves the bottom: {pts:?}");
+        assert!((pts[1].x - first.x).abs() < 1e-6 && pts[1].y > first.y, "first leg goes down: {pts:?}");
+        assert!((last.y - 296.0).abs() < 0.5 && (last.x - 400.0).abs() < 0.5, "enters the top: {pts:?}");
+        let n = pts.len();
+        assert!((pts[n - 2].x - last.x).abs() < 1e-6 && pts[n - 2].y < last.y, "last leg comes down: {pts:?}");
+    }
+    // Started in the middle of a shape it still leaves through the side facing the target.
+    let id = arrow(&mut e, (100.0, 50.0), (700.0, 50.0));
+    e.set_arrow_type(oc_model::ArrowType::Elbow);
+    let pts = e.doc.scene.get(&id).unwrap().world_points();
+    assert!((pts[0].x - 204.0).abs() < 0.5, "{pts:?}");
+}
+
+#[test]
 fn clicking_an_elbow_segment_selects_the_arrow() {
     let mut e = ed();
     rect(&mut e, 0.0, 0.0, 100.0, 100.0);

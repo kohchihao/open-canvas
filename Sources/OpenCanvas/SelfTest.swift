@@ -410,6 +410,24 @@ extension CanvasModel {
         check(state.hasArrowType && state.arrowType == .elbow && pts.count >= 3 && square && session.boundEnds() == 2,
               "Arrow type Elbow routes the arrow at right angles, still bound (\(pts.count) points)")
         perform { session.escape() }
+        // An elbow arrow drawn from a shape's bottom edge leaves downwards, even toward a shape
+        // below and to the side (Marcus, 7 Dec): down, across, down into the top.
+        tool = .rectangle
+        await drag(line(CGPoint(x: 700, y: 140), CGPoint(x: 860, y: 220)))
+        tool = .rectangle
+        await drag(line(CGPoint(x: 880, y: 340), CGPoint(x: 1160, y: 420)))
+        tool = .arrow
+        await drag(line(CGPoint(x: 780, y: 220), CGPoint(x: 1020, y: 340)))
+        perform { session.setArrowType(arrowType: .elbow) }
+        let down = session.connectorPoints()
+        let dp = stride(from: 0, to: down.count - 1, by: 2).map { CGPoint(x: down[$0], y: down[$0 + 1]) }
+        let leavesDown = dp.count >= 4 && abs(dp[0].x - dp[1].x) < 0.01 && dp[1].y > dp[0].y
+        let entersDown = dp.count >= 4 && abs(dp[dp.count - 1].x - dp[dp.count - 2].x) < 0.01 && dp[dp.count - 1].y > dp[dp.count - 2].y
+        check(leavesDown && entersDown && session.boundEnds() >= 2,
+              "an elbow arrow drawn from a shape's bottom edge leaves it downwards and enters the shape below from the top (\(dp.map { "(\(Int($0.x)),\(Int($0.y)))" }.joined(separator: " ")))")
+        perform { session.escape() }
+        export(dir, "elbow-bottom")
+        for _ in 0..<4 { undo() }  // arrow type, arrow, two boxes: the canvas is as it was
         // Snap to grid: a sloppy rectangle lands on the 20 pt grid; ⌘ (bypass) leaves it as drawn.
         session.setSnap(on: true)
         tool = .rectangle
@@ -455,15 +473,18 @@ extension CanvasModel {
         let n = state.selectionCount
         perform { session.group() }
         perform { session.escape() }
-        await click(CGPoint(x: 200, y: 250))
+        // On the first rectangle's left border, wherever the view has it (the window takes the
+        // saved size, which can settle after the shapes were drawn).
+        let edge = firstRectangleLeftEdge() ?? CGPoint(x: 200, y: 250)
+        await click(edge)
         let grouped = state.selectionCount == n && state.canUngroup
-        await click(CGPoint(x: 200, y: 250), clicks: 2)
+        await click(edge, clicks: 2)
         let inner = state.selectionCount == 1
         perform { session.escape() }
         perform { session.ungroup() }
-        await click(CGPoint(x: 200, y: 250))
+        await click(edge)
         check(n == 6 && grouped && inner && state.selectionCount == 1 && state.undoLabel == "Ungroup",
-              "Group: a click selects the whole group, a double-click one member; Ungroup splits it")
+              "Group: a click selects the whole group, a double-click one member; Ungroup splits it (\(n) \(grouped) \(inner) \(state.selectionCount) \(state.undoLabel ?? "-"))")
         // Sticky note: a click places a note and opens its text at once; Escape keeps the words.
         let notes = session.elementCount()
         tool = .sticky
@@ -611,6 +632,16 @@ extension CanvasModel {
         if realCanvas != here2 { archiveCanvas(realCanvas) }
         perform { session.escape() }
         export(dir, "connectors")
+    }
+
+    /// The middle of the first rectangle's left side, in view points.
+    private func firstRectangleLeftEdge() -> CGPoint? {
+        guard let doc = (try? JSONSerialization.jsonObject(with: Data(session.sceneJson(selectionOnly: false).utf8))) as? [String: Any],
+              let els = doc["elements"] as? [[String: Any]],
+              let r = els.first(where: { ($0["kind"] as? [String: Any])?["type"] as? String == "rectangle" }),
+              let x = r["x"] as? Double, let y = r["y"] as? Double, let h = r["height"] as? Double else { return nil }
+        let cam = session.camera()
+        return CGPoint(x: x * cam[2] + cam[0], y: (y + h / 2) * cam[2] + cam[1])
     }
 
     func verifySelfTest(dir: String) async {

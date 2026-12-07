@@ -153,6 +153,24 @@ pub fn facing_side(b: Rect, other: Point) -> Side {
     }
 }
 
+/// The side an elbow end bound at `focus` leaves `target` through. An end attached on or near an
+/// edge (as Excalidraw's elbow arrows are, and as an end dropped next to a shape is) leaves through
+/// that edge, so an arrow can come out of the bottom of a box even when its target is to the side.
+/// An end attached well inside the shape leaves through the side facing `other`.
+pub fn bound_side(target: &Element, focus: [f64; 2], bbox: Rect, other: Point) -> Side {
+    let (w, h) = (target.width.abs(), target.height.abs());
+    if target.angle.abs() < 1e-6 && w > 1e-6 && h > 1e-6 {
+        let (x, y) = (focus[0] * w, focus[1] * h);
+        let near = (0.25 * w.min(h)).min(12.0);
+        let edges = [(x, Side::Left), (w - x, Side::Right), (y, Side::Top), (h - y, Side::Bottom)];
+        let (d, side) = edges.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        if d <= near {
+            return side;
+        }
+    }
+    facing_side(bbox, other)
+}
+
 /// A point `gap` outside `side` of `b`, level with `along` (kept off the corners).
 pub fn side_point(b: Rect, side: Side, along: Point, gap: f64) -> Point {
     let clamp = |v: f64, lo: f64, hi: f64| {
@@ -418,6 +436,29 @@ mod tests {
         assert!(orthogonal(&r.points));
         assert_eq!(r.points.len(), 3, "one corner: {:?}", r.points);
         assert!(!crosses(&r.points, a) && !crosses(&r.points, b));
+    }
+
+    #[test]
+    fn an_end_bound_on_an_edge_leaves_through_that_edge() {
+        let r = rect(0.0, 0.0, 200.0, 100.0);
+        let bbox = r.transform().transform_rect_bbox(r.local_rect());
+        let right_of_it = Point::new(600.0, 50.0);
+        // Bottom edge (Excalidraw's fixedPoint can sit a little outside, y > 1).
+        assert_eq!(bound_side(&r, [0.5, 1.0], bbox, right_of_it), Side::Bottom);
+        assert_eq!(bound_side(&r, [0.5, 1.0357], bbox, right_of_it), Side::Bottom);
+        assert_eq!(bound_side(&r, [0.3, 0.0], bbox, right_of_it), Side::Top);
+        assert_eq!(bound_side(&r, [0.0, 0.5], bbox, right_of_it), Side::Left);
+        // Well inside: the side facing the other end.
+        assert_eq!(bound_side(&r, [0.5, 0.5], bbox, right_of_it), Side::Right);
+        assert_eq!(bound_side(&r, [0.5, 0.5], bbox, Point::new(100.0, 400.0)), Side::Bottom);
+        // Out of the bottom of one box, into the top of one below and to the side: down, across, down.
+        let b = Rect::new(400.0, 300.0, 600.0, 400.0);
+        let s = ElbowEnd { point: side_point(bbox, Side::Bottom, Point::new(100.0, 100.0), GAP), dir: Side::Bottom.dir(), bbox: Some(bbox) };
+        let e = ElbowEnd { point: side_point(b, Side::Top, Point::new(500.0, 300.0), GAP), dir: Side::Top.dir(), bbox: Some(b) };
+        let route = elbow(s, e, None);
+        assert!(orthogonal(&route.points));
+        assert_eq!(route.points.len(), 4, "{:?}", route.points);
+        assert!(route.points[1].y > route.points[0].y && (route.points[1].x - route.points[0].x).abs() < 1e-6);
     }
 
     #[test]

@@ -136,7 +136,7 @@ impl Editor {
         let end = |bound: Option<(&Element, &Binding)>, free: Point, other: Point| match bound {
             Some((t, b)) => {
                 let bbox = t.transform().transform_rect_bbox(t.local_rect());
-                let side = connect::facing_side(bbox, other);
+                let side = connect::bound_side(t, b.focus, bbox, other);
                 let at = connect::focus_point(t, b.focus);
                 ElbowEnd { point: connect::side_point(bbox, side, at, b.gap), dir: side.dir(), bbox: Some(bbox) }
             }

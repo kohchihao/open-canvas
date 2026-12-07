@@ -28,6 +28,10 @@ Geometry in `oc_model::connect` (8 tests), editor rules in `oc-ffi/src/editor/co
 - [x] Inspector "Arrow type": Straight / Elbow, for arrows and lines (and for the next one drawn).
 - [x] Elbow routes are orthogonal, leave and enter bound shapes perpendicular to the side facing
       the other end, and go around (not through) the two shapes when they face away.
+- [x] An end attached on or near an edge (within 12 pt, or a quarter of the shape's smaller side)
+      leaves and enters through that edge, as in Excalidraw: an arrow can come out of the bottom
+      of a box toward a box below and to the side (down, across, down). Marcus, 7 Dec. Ends
+      attached well inside a shape keep the facing side. Rotated shapes always use the facing side.
 - [x] Re-routes live while shapes move; the arrowhead follows the last segment.
 - [x] The middle segment has a handle: dragging it moves the segment; the offset is kept (as a
       fraction between the ends) when the shapes move.
