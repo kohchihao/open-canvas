@@ -229,6 +229,8 @@ pub struct EditorState {
     pub undo_label: Option<String>,
     pub redo_label: Option<String>,
     pub can_paste: bool,
+    pub can_group: bool,
+    pub can_ungroup: bool,
     pub shape_count: u64,
 }
 
@@ -571,6 +573,8 @@ impl CanvasSession {
             undo_label: ed.doc.undo_label().map(str::to_string),
             redo_label: ed.doc.redo_label().map(str::to_string),
             can_paste: ed.can_paste(),
+            can_group: ed.can_group(),
+            can_ungroup: ed.can_ungroup(),
             shape_count: ed.doc.scene.len_live() as u64,
         }
     }
@@ -963,6 +967,19 @@ impl CanvasSession {
 
     pub fn reset_stats(&self) {
         self.lock().recorder = Recorder::default();
+    }
+
+    pub fn group(&self) {
+        self.edit(|ed| ed.group());
+    }
+
+    pub fn ungroup(&self) {
+        self.edit(|ed| ed.ungroup());
+    }
+
+    /// Double-click at a view point: enters the group there. False when there is none.
+    pub fn enter_group(&self, x: f64, y: f64) -> bool {
+        self.edit(|ed| ed.enter_group(Point::new(x, y)))
     }
 
     /// Right-click at a view point: selects the shape there for the context menu.

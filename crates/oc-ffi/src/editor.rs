@@ -159,6 +159,8 @@ pub struct Editor {
     pub snap: bool,
     /// ⌘ is held: this drag ignores the grid.
     pub snap_bypass: bool,
+    /// The group the user double-clicked into: clicks select inside it.
+    entered_group: Option<String>,
 }
 
 /// Pointer tolerance and handle sizes, in view points.
@@ -212,6 +214,7 @@ impl Editor {
             bind_hover: None,
             snap: true,
             snap_bypass: false,
+            entered_group: None,
         }
     }
 
@@ -497,20 +500,27 @@ impl Editor {
             return;
         }
         let hit = self.doc.scene.hit(p, self.tolerance()).map(|e| e.id.clone());
+        if let Some(id) = &hit {
+            self.leave_group_unless(std::slice::from_ref(id));
+        } else if !self.frame_contains(p) {
+            self.entered_group = None;
+        }
         match hit {
             Some(id) => {
+                // A grouped shape brings its whole group.
+                let ids = self.expand(&id);
                 let was_selected = self.selection.contains(&id);
                 if shift {
                     let mut sel = self.selection.clone();
                     if was_selected {
-                        sel.retain(|x| *x != id);
+                        sel.retain(|x| !ids.contains(x));
                         self.set_selection(sel);
                         return;
                     }
-                    sel.push(id.clone());
+                    sel.extend(ids.into_iter().filter(|x| !self.selection.contains(x)));
                     self.set_selection(sel);
                 } else if !was_selected {
-                    self.set_selection(vec![id.clone()]);
+                    self.set_selection(ids);
                 }
                 self.start_move(p, (was_selected && !shift).then_some(id));
             }
@@ -612,9 +622,16 @@ impl Editor {
             Gesture::Marquee { start, base, .. } => {
                 let r = Rect::from_points(start, p);
                 let mut sel = base.clone();
-                for id in self.doc.scene.in_rect(r) {
-                    if !sel.contains(&id) {
-                        sel.push(id);
+                let inside = self.doc.scene.in_rect(r);
+                for id in &inside {
+                    // A group joins when all of it is inside.
+                    let ids = self.expand(id);
+                    if ids.iter().all(|x| inside.contains(x)) {
+                        for x in ids {
+                            if !sel.contains(&x) {
+                                sel.push(x);
+                            }
+                        }
                     }
                 }
                 self.set_selection(sel);
@@ -804,7 +821,8 @@ impl Editor {
                     self.live.clear();
                     // A plain click on a shape inside a multi-selection selects just that shape.
                     if let Some(id) = clicked {
-                        self.set_selection(vec![id]);
+                        let ids = self.expand(&id);
+                        self.set_selection(ids);
                     }
                 }
             }
@@ -860,6 +878,15 @@ impl Editor {
             self.cancel_gesture();
         } else if self.tool != Tool::Select {
             self.set_tool(Tool::Select);
+        } else if let Some(g) = self.entered_group.take() {
+            // Up one level: the entered group is selected again.
+            let members = self.members(&g);
+            self.entered_group = members.first().and_then(|id| {
+                let e = self.doc.scene.get(id)?;
+                let k = e.group_ids.iter().position(|x| *x == g)?;
+                e.group_ids.get(k + 1).cloned()
+            });
+            self.set_selection(members);
         } else {
             self.set_selection(Vec::new());
         }
@@ -931,8 +958,9 @@ impl Editor {
             ids.push(n.id.clone());
             copies.push(n);
         }
-        // Copied lines stay bound only to shapes copied with them.
+        // Copied lines stay bound only to shapes copied with them; copied groups are new groups.
         Self::remap_bindings(&mut copies, &map);
+        Self::remap_groups(&mut copies);
         for n in copies {
             self.doc.put(n);
         }
@@ -1287,6 +1315,7 @@ pub fn alpha_overrides(ed: &Editor) -> HashMap<String, f32> {
 }
 
 mod connect;
+mod group;
 #[cfg(test)]
 mod tests;
 

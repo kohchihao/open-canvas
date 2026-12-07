@@ -576,3 +576,50 @@ fn changing_a_texts_size_or_words_moves_arrows_bound_to_it() {
     e.commit_text("A much longer label");
     assert_ne!(ends(&e, &id).1, before);
 }
+
+#[test]
+fn groups_select_move_duplicate_and_ungroup_together() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let b = rect(&mut e, 200.0, 0.0, 100.0, 100.0);
+    let c = rect(&mut e, 400.0, 0.0, 100.0, 100.0);
+    let id = arrow(&mut e, (450.0, 50.0), (600.0, 50.0));
+    select(&mut e, &[&a, &b, &c]);
+    assert!(e.can_group());
+    e.group();
+    assert_eq!(e.doc.undo_label(), Some("Group"));
+    // A click on one member selects the group.
+    e.escape();
+    e.pointer_down(Point::new(0.0, 30.0), false, 0.5, false);
+    e.pointer_up(Point::new(0.0, 30.0), false, 0.5);
+    assert_eq!(e.selection.len(), 3);
+    // Dragging it moves all three, and the arrow bound to one member follows.
+    let before = ends(&e, &id).0;
+    drag(&mut e, (0.0, 30.0), (0.0, 60.0), false);
+    assert_eq!(e.doc.scene.get(&c).unwrap().y, 30.0);
+    assert!(ends(&e, &id).0.y > before.y + 10.0);
+    // Double-click enters the group: a click then selects one member; Escape goes back out.
+    assert!(e.enter_group(Point::new(200.0, 60.0)));
+    assert_eq!(e.selection, vec![b.clone()]);
+    e.pointer_down(Point::new(400.0, 60.0), false, 0.5, false);
+    e.pointer_up(Point::new(400.0, 60.0), false, 0.5);
+    assert_eq!(e.selection, vec![c.clone()]);
+    e.escape();
+    assert_eq!(e.selection.len(), 3);
+    // Duplicates form a new group of their own.
+    e.duplicate();
+    let copies: Vec<Element> = e.selected().into_iter().cloned().collect();
+    assert_eq!(copies.len(), 3);
+    let g = copies[0].group_ids.clone();
+    assert!(copies.iter().all(|x| x.group_ids == g));
+    assert_ne!(g, e.doc.scene.get(&a).unwrap().group_ids);
+    // Ungroup: members stay selected, then a click selects one shape.
+    select(&mut e, &[&a, &b, &c]);
+    assert!(e.can_ungroup());
+    e.ungroup();
+    assert!(e.doc.scene.get(&a).unwrap().group_ids.is_empty());
+    e.escape();
+    e.pointer_down(Point::new(0.0, 60.0), false, 0.5, false);
+    e.pointer_up(Point::new(0.0, 60.0), false, 0.5);
+    assert_eq!(e.selection, vec![a]);
+}

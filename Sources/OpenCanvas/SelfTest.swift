@@ -433,6 +433,20 @@ extension CanvasModel {
         check(rep != nil && abs((rep?.pixelsWide ?? 0) - w) <= 10 && corner < 0.01 && (whole?.pixelsWide ?? 0) > (rep?.pixelsWide ?? 0),
               "Export Selection as PNG draws only the selection, tight, transparent (\(rep?.pixelsWide ?? 0) px, want \(w))")
         if let sel { try? sel.write(to: URL(fileURLWithPath: "\(dir)/selection.png")) }
+        // Groups: ⌘G, a click on one member selects all; a double-click enters; ⇧⌘G undoes it.
+        perform { session.selectAll() }
+        let n = state.selectionCount
+        perform { session.group() }
+        perform { session.escape() }
+        await click(CGPoint(x: 200, y: 250))
+        let grouped = state.selectionCount == n && state.canUngroup
+        await click(CGPoint(x: 200, y: 250), clicks: 2)
+        let inner = state.selectionCount == 1
+        perform { session.escape() }
+        perform { session.ungroup() }
+        await click(CGPoint(x: 200, y: 250))
+        check(n == 5 && grouped && inner && state.selectionCount == 1 && state.undoLabel == "Ungroup",
+              "Group: a click selects the whole group, a double-click one member; Ungroup splits it")
         export(dir, "connectors")
     }
 

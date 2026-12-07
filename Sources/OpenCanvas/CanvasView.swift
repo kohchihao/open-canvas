@@ -160,6 +160,11 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
             beginText(id: model.session.textAt(x: p.x, y: p.y), at: p, inShape: true)
             return
         case .select where event.clickCount == 2:
+            // Into a group first; on a lone shape, a label.
+            if model.session.enterGroup(x: p.x, y: p.y) {
+                model.refresh()
+                return
+            }
             beginText(id: model.session.textAt(x: p.x, y: p.y), at: p, inShape: true)
             return
         default:
@@ -312,6 +317,8 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
 
     @objc func duplicateSelection(_ sender: Any?) { model.perform { model.session.duplicate() } }
     @objc func copyAsPNG(_ sender: Any?) { model.copyAsPNG() }
+    @objc func groupSelection(_ sender: Any?) { model.perform { model.session.group() } }
+    @objc func ungroupSelection(_ sender: Any?) { model.perform { model.session.ungroup() } }
     @objc func exportSelectionPNG(_ sender: Any?) { model.exportPNGWithPanel(selection: true) }
 
     /// Right-click: selects the shape under the pointer, then offers what applies to it.
@@ -334,6 +341,9 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         if model.state.selectionCount > 0 {
             add("Duplicate", #selector(duplicateSelection(_:)))
             add("Delete", #selector(delete(_:)))
+            if model.state.canGroup || model.state.canUngroup { menu.addItem(.separator()) }
+            if model.state.canGroup { add("Group", #selector(groupSelection(_:))) }
+            if model.state.canUngroup { add("Ungroup", #selector(ungroupSelection(_:))) }
             menu.addItem(.separator())
             add("Copy as PNG", #selector(copyAsPNG(_:)))
             add("Export Selection as PNG…", #selector(exportSelectionPNG(_:)))

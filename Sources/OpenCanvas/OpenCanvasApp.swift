@@ -72,6 +72,14 @@ struct EditorCommands: Commands {
             Button("Duplicate") { model.perform { model.session.duplicate() } }
                 .keyboardShortcut("d")
                 .disabled(model.editingText || model.state.selectionCount == 0)
+            Divider()
+            Button("Group") { model.perform { model.session.group() } }
+                .keyboardShortcut("g")
+                .disabled(model.editingText || !model.state.canGroup)
+            Button("Ungroup") { model.perform { model.session.ungroup() } }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(model.editingText || !model.state.canUngroup)
+            Divider()
             Button(model.state.selectionCount > 0 ? "Copy Selection as PNG" : "Copy Canvas as PNG") { model.copyAsPNG() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.editingText || model.state.shapeCount == 0)
