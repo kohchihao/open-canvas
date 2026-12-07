@@ -39,3 +39,25 @@ pub fn render_png(model: &Model, renderer: &mut Renderer, scale: f64, padding: f
     let png = pixmap.into_png().map_err(|e| format!("png: {e}"))?;
     Ok(Exported { width, height, png })
 }
+
+/// A `width`×`height` px picture of the whole canvas for a card: the shapes fitted inside with a
+/// small margin, never enlarged past 1:1, centred on the theme's canvas colour.
+pub fn render_thumbnail(model: &Model, renderer: &mut Renderer, width: u16, height: u16, theme: Theme) -> Result<Exported, String> {
+    let (w, h) = (width.max(1) as f64, height.max(1) as f64);
+    let mut ctx = RenderContext::new_with(width.max(1), height.max(1), RenderSettings::default());
+    ctx.set_paint(theme.canvas());
+    ctx.fill_rect(&Rect::new(0.0, 0.0, w, h));
+    if let Some(b) = model.bounds() {
+        let margin = 0.08 * w.min(h);
+        let scale = ((w - 2.0 * margin) / b.width().max(1.0)).min((h - 2.0 * margin) / b.height().max(1.0)).min(1.0);
+        let c = b.center();
+        let transform = Affine::translate((w / 2.0, h / 2.0)) * Affine::scale(scale) * Affine::translate((-c.x, -c.y));
+        renderer.draw_all(&mut ctx, model, transform, theme);
+    }
+    ctx.flush();
+    let mut pixmap = Pixmap::new(width.max(1), height.max(1));
+    let mut resources = Resources::new();
+    ctx.render_with(&mut pixmap, &mut resources, RasterizerSettings { render_mode: RenderMode::OptimizeSpeed, ..Default::default() });
+    let png = pixmap.into_png().map_err(|e| format!("png: {e}"))?;
+    Ok(Exported { width: width.max(1), height: height.max(1), png })
+}

@@ -30,9 +30,35 @@ extension CanvasModel {
         reloadLibrary()
     }
 
-    func openCanvas(_ id: String) { library { try session.openCanvas(id: id) } }
+    func openCanvas(_ id: String) {
+        showHome = false
+        library { try session.openCanvas(id: id) }
+    }
+    func showSpaceHome() {
+        canvasView?.commitText()
+        session.flushSaves()
+        reloadLibrary()
+        showHome = true
+    }
+
+    /// A card picture of a canvas, rendered off the main thread and cached until it changes.
+    func thumbnail(_ c: CanvasRecord, dark: Bool) async -> NSImage? {
+        let stamp = "\(c.updatedAt)-\(dark)"
+        if let t = thumbnails[c.id], t.stamp == stamp { return t.image }
+        let id = c.id
+        let data = await Task.detached(priority: .userInitiated) {
+            try? canvasThumbnail(canvasId: id, width: 480, height: 300, dark: dark)
+        }.value
+        guard let data, let image = NSImage(data: data) else { return nil }
+        image.size = NSSize(width: 240, height: 150)
+        thumbnails[c.id] = (stamp, image)
+        return image
+    }
     func openSpace(_ id: String) { library { try session.openSpace(id: id) } }
-    func newCanvas() { library { _ = try session.newCanvas() } }
+    func newCanvas() {
+        showHome = false
+        library { _ = try session.newCanvas() }
+    }
     func newSpace() { library { _ = try session.newSpace(name: "Space \(spaces.count + 1)") } }
     func renameCanvas(_ id: String, _ name: String) {
         let n = name.trimmingCharacters(in: .whitespaces)
@@ -168,6 +194,8 @@ private struct SpacePage: View {
                 .padding(.bottom, Space.m)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    homeRow(p, accent)
+                    Color.clear.frame(height: Space.s)
                     let pinned = shown.filter(\.pinned)
                     if !pinned.isEmpty {
                         sectionLabel("Pinned", p)
@@ -229,13 +257,32 @@ private struct SpacePage: View {
         .accessibilityLabel("Space \(space.name)")
     }
 
+    private func homeRow(_ p: Palette, _ accent: Color) -> some View {
+        let on = model.showHome
+        return HStack(spacing: Space.s) {
+            Image(systemName: "square.grid.2x2").font(.system(size: 12))
+                .foregroundStyle(on ? accent : p.secondary).frame(width: 16)
+            Text("All Canvases").font(Fonts.body).foregroundStyle(p.text)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Space.s)
+        .frame(height: 28)
+        .background { if on { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)) } }
+        .contentShape(Rectangle())
+        .onTapGesture { model.showSpaceHome() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.showSpaceHome() }
+        .help("Show every canvas in this Space (⇧⌘H)")
+    }
+
     private func sectionLabel(_ t: String, _ p: Palette) -> some View {
         Text(t).font(.system(size: 11, weight: .bold)).foregroundStyle(p.secondary)
             .padding(.horizontal, Space.s).padding(.top, Space.xs).padding(.bottom, 2)
     }
 
     private func row(_ c: CanvasRecord, _ p: Palette, _ accent: Color) -> some View {
-        let isOpen = c.id == model.canvasId
+        let isOpen = c.id == model.canvasId && !model.showHome
         return HStack(spacing: Space.s) {
             Image(systemName: c.pinned ? "pin" : "doc.richtext").font(.system(size: 12))
                 .foregroundStyle(isOpen ? accent : p.secondary).frame(width: 16)

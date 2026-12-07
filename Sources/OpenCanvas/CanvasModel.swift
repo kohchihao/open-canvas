@@ -26,6 +26,10 @@ final class CanvasModel {
     var canvasesBySpace: [String: [CanvasRecord]] = [:]
     /// Two-finger swipes between Space pages in the sidebar.
     let pager = SpacePager()
+    /// The Space home (card grid) is showing instead of the canvas.
+    var showHome = false
+    /// Card pictures by canvas id, with the `updatedAt` and look they were made for.
+    @ObservationIgnored var thumbnails: [String: (stamp: String, image: NSImage)] = [:]
     var spaceId = ""
     var canvasId = ""
     /// The window is in full screen: no traffic lights, and no window toolbar (macOS would draw

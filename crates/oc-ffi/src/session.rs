@@ -989,6 +989,16 @@ impl CanvasSession {
         }
     }
 
+    /// Waits until every edit so far is in the library (before reading it back, e.g. thumbnails).
+    pub fn flush_saves(&self) {
+        let mut s = self.lock();
+        s.after_edit();
+        s.save_camera(true);
+        if let Some(saver) = &s.saver {
+            saver.flush();
+        }
+    }
+
     pub fn current_canvas_id(&self) -> String {
         self.lock().canvas_id.clone()
     }

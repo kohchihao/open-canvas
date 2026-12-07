@@ -32,3 +32,18 @@ pub fn display_color(hex: String, dark: bool) -> String {
     let c = theme.map(oc_render::shapes::color(&hex, 1.0)).to_rgba8();
     format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
+
+/// A PNG card picture of a stored canvas (`width`×`height` px), read from the library on the
+/// calling thread: call it off the main thread. Shapes saved a moment ago may be missing until the
+/// background saver writes them (well under a second).
+#[uniffi::export]
+pub fn canvas_thumbnail(canvas_id: String, width: u16, height: u16, dark: bool) -> Result<Vec<u8>, CanvasError> {
+    let store = oc_store::Store::open(&oc_store::Store::default_path()).map_err(CanvasError::Store)?;
+    let elements = store.load_elements(&canvas_id).map_err(CanvasError::Store)?;
+    let scene = oc_model::Scene::from_elements(elements);
+    let theme = if dark { oc_render::Theme::Dark } else { oc_render::Theme::Light };
+    let mut renderer = oc_render::Renderer::new();
+    oc_render::export::render_thumbnail(&scene, &mut renderer, width, height, theme)
+        .map(|e| e.png)
+        .map_err(CanvasError::Export)
+}

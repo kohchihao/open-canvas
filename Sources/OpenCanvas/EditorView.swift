@@ -45,8 +45,14 @@ struct EditorView: View {
                         .transition(.move(edge: .leading))
                         .zIndex(1)
                 }
-                canvasColumn(p)
-                if model.showInspector {
+                if model.showHome {
+                    HomeView(model: model)
+                        .ignoresSafeArea(.container, edges: .top)
+                        .transition(.opacity)
+                } else {
+                    canvasColumn(p)
+                }
+                if model.showInspector && !model.showHome {
                     InspectorView(model: model)
                         .frame(width: Space.panelWidth)
                         .padding([.top, .bottom, .trailing], Space.panelInset)
@@ -58,6 +64,7 @@ struct EditorView: View {
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: model.showInspector)
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: model.showSidebar)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showHome)
         .navigationTitle(model.title.canvas)  // for the Window menu; drawn by the toolbar row
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)

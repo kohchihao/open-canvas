@@ -97,6 +97,10 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .control])
             Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .control])
+            Button(model.showHome ? "Back to Canvas" : "All Canvases") {
+                if model.showHome { model.showHome = false } else { model.showSpaceHome() }
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
             Menu("Go to Space") {
                 ForEach(Array(model.spaces.prefix(9).enumerated()), id: \.element.id) { i, s in
                     Button(s.name) { model.openSpace(at: i) }

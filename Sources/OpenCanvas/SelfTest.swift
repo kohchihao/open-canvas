@@ -19,6 +19,13 @@ extension CanvasModel {
                 }
             }
         }
+        if args.contains("--home") {
+            // Snapshots: open the Space home after launch.
+            Task {
+                await pause(500)
+                showSpaceHome()
+            }
+        }
         if let i = args.firstIndex(of: "--quit-after"), args.count > i + 1, let seconds = Double(args[i + 1]) {
             // Quits normally (state restoration included) after `seconds`.
             Task {
@@ -297,6 +304,12 @@ extension CanvasModel {
         check(spaces.count == 2 && spaceId != spaces[0].id && session.elementCount() == 0 && canvases.count == 1,
               "New Space opens with one empty canvas")
         openSpace(at: 0)
+        showSpaceHome()
+        await pause(1500)
+        let thumbs = canvases.compactMap { thumbnails[$0.id] }.count
+        check(showHome && canvases.count == 2 && thumbs == 2, "All Canvases shows both canvases as cards with pictures (\(thumbs))")
+        openCanvas(first)
+        check(!showHome && canvasId == first, "clicking a card opens its canvas")
         pager.slideAdjacent(1, model: self)
         await pause(200)
         // Mid-slide the neighbour page is in and the canvas has not switched yet.
