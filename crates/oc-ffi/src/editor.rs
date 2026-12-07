@@ -159,6 +159,8 @@ pub struct Editor {
     seed: oc_render::SplitMix,
     /// The shape a line end being drawn or dragged would attach to.
     bind_hover: Option<String>,
+    /// The side middle the dragged (or aimed) line end snapped to.
+    bind_anchor: Option<Point>,
     /// Snap to the grid (a preference, on by default).
     pub snap: bool,
     /// ⌘ is held: this drag ignores the grid.
@@ -218,6 +220,7 @@ impl Editor {
             ui_version: 1,
             seed: oc_render::SplitMix(oc_model::element::nonce() as u64 | 1),
             bind_hover: None,
+            bind_anchor: None,
             snap: true,
             snap_bypass: false,
             entered_group: None,
@@ -451,9 +454,7 @@ impl Editor {
                 self.gesture = Gesture::Create { id, start: p };
             }
             Tool::Arrow | Tool::Line => {
-                let raw = p;
-                let target = self.bind_candidate(raw, "", None);
-                let p = if target.is_some() { raw } else { self.grid(raw) };
+                let (p, target) = self.end_target(p, "", None);
                 let pts = vec![[p.x, p.y], [p.x, p.y]];
                 let kind = if self.tool == Tool::Arrow { Kind::Arrow { points: pts } } else { Kind::Line { points: pts } };
                 let style = Style { fill_style: FillStyle::None, ..self.new_style() };
@@ -587,12 +588,13 @@ impl Editor {
                     match &mut e.kind {
                         Kind::Line { points } | Kind::Arrow { points } => {
                             let other = e.start_binding.as_ref().map(|b| b.element_id.clone());
-                            let target = self.bind_candidate(p, &id, other.as_deref());
-                            let mut end = if target.is_some() { p } else { self.grid(p) };
+                            let (mut end, mut target) = self.end_target(p, &id, other.as_deref());
                             if shift {
+                                self.bind_anchor = None;
                                 let v = p - start;
                                 let a = snap(v.y.atan2(v.x), PI / 4.0);
                                 end = start + Vec2::from_angle(a) * v.hypot();
+                                target = self.bind_candidate(end, &id, other.as_deref());
                             }
                             *points = vec![[start.x, start.y], [end.x, end.y]];
                             e.x = 0.0;
@@ -709,8 +711,9 @@ impl Editor {
                 let fixed = if end { a } else { b };
                 let other_id = if end { &original.start_binding } else { &original.end_binding };
                 let other_id = other_id.as_ref().map(|b| b.element_id.clone());
-                let mut q = if self.bind_candidate(p, &original.id, other_id.as_deref()).is_some() { p } else { self.grid(p) };
+                let (mut q, _) = self.end_target(p, &original.id, other_id.as_deref());
                 if shift {
+                    self.bind_anchor = None;
                     let v = p - fixed;
                     q = fixed + Vec2::from_angle(snap(v.y.atan2(v.x), PI / 4.0)) * v.hypot();
                 }
@@ -837,6 +840,7 @@ impl Editor {
     pub fn pointer_up(&mut self, screen: Point, shift: bool, pressure: f64) {
         self.pointer_drag(screen, shift, pressure);
         self.bind_hover = None;
+        self.bind_anchor = None;
         let zoom = self.camera.zoom;
         match std::mem::replace(&mut self.gesture, Gesture::None) {
             Gesture::Create { id, start } => {
@@ -918,6 +922,7 @@ impl Editor {
     /// Abandons the current gesture and restores what it changed.
     pub fn cancel_gesture(&mut self) {
         self.bind_hover = None;
+        self.bind_anchor = None;
         match std::mem::replace(&mut self.gesture, Gesture::None) {
             Gesture::None | Gesture::Marquee { .. } => {}
             Gesture::Erase { .. } => self.erasing.clear(),

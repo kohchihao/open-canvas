@@ -74,6 +74,32 @@ pub fn bind_target<'a>(scene: &'a Scene, p: Point, tolerance: f64, exclude: &str
         })
 }
 
+/// The middle of each side of a shape (top, right, bottom, left), where line ends snap.
+pub fn anchors(target: &Element) -> [Point; 4] {
+    let (w, h) = (target.width, target.height);
+    let t = target.transform();
+    [Point::new(w / 2.0, 0.0), Point::new(w, h / 2.0), Point::new(w / 2.0, h), Point::new(0.0, h / 2.0)].map(|p| t * p)
+}
+
+/// The side middle nearest `p` within `radius`, on the topmost shape a line could attach to
+/// (not `exclude`, the line, nor `other`, the shape its other end is on).
+pub fn nearest_anchor<'a>(scene: &'a Scene, p: Point, radius: f64, exclude: &str, other: Option<&str>) -> Option<(&'a Element, Point)> {
+    let r = Rect::from_center_size(p, (radius * 2.0, radius * 2.0));
+    let mut best: Option<(&Element, Point, f64)> = None;
+    for e in scene.query(r).into_iter().rev().map(|i| scene.at(i)) {
+        if e.id == exclude || Some(e.id.as_str()) == other || !can_bind(e) {
+            continue;
+        }
+        for a in anchors(e) {
+            let d = a.distance(p);
+            if d <= radius && best.is_none_or(|(_, _, bd)| d < bd - 1e-9) {
+                best = Some((e, a, d));
+            }
+        }
+    }
+    best.map(|(e, a, _)| (e, a))
+}
+
 /// Where in the shape's box `world` lies, as fractions clamped to 0..1.
 pub fn focus_of(target: &Element, world: Point) -> [f64; 2] {
     let local = target.transform().inverse() * world;

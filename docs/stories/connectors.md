@@ -32,6 +32,11 @@ Geometry in `oc_model::connect` (8 tests), editor rules in `oc-ffi/src/editor/co
       leaves and enters through that edge, as in Excalidraw: an arrow can come out of the bottom
       of a box toward a box below and to the side (down, across, down). Marcus, 7 Dec. Ends
       attached well inside a shape keep the facing side. Rotated shapes always use the facing side.
+- [x] Snap points (Marcus, 7 Dec): the middle of each side of a shape is a snap point. With the
+      Arrow or Line tool the shape under the pointer is outlined with its four snap points before
+      pressing; a line end pressed, drawn or dragged within 14 pt of one lands exactly on it (the
+      dot fills). Elsewhere on or near a shape the end binds where it is let go, as before.
+      Shift (angle steps) wins over snapping.
 - [x] Re-routes live while shapes move; the arrowhead follows the last segment.
 - [x] The middle segment has a handle: dragging it moves the segment; the offset is kept (as a
       fraction between the ends) when the shapes move.

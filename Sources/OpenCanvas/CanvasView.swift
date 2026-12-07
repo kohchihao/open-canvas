@@ -184,7 +184,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
     }
 
     @objc private func step(_ link: CADisplayLink) {
@@ -274,8 +274,14 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         }
     }
 
+    override func mouseExited(with event: NSEvent) {
+        model.session.aim(x: -1e9, y: -1e9)  // nothing under a pointer that left the canvas
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        updateCursor(at: point(event))
+        let p = point(event)
+        updateCursor(at: p)
+        model.session.aim(x: p.x, y: p.y)  // Arrow/Line: outline the shape and its snap points
     }
 
     override func cursorUpdate(with event: NSEvent) {

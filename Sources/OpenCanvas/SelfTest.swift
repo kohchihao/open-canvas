@@ -414,13 +414,21 @@ extension CanvasModel {
         // below and to the side (Marcus, 7 Dec): down, across, down into the top.
         tool = .rectangle
         await drag(line(CGPoint(x: 700, y: 140), CGPoint(x: 860, y: 220)))
+        let ba = session.selectionBounds()
         tool = .rectangle
         await drag(line(CGPoint(x: 880, y: 340), CGPoint(x: 1160, y: 420)))
+        let bb = session.selectionBounds()
+        let vc = session.camera()
+        let view = { (x: Double, y: Double) in CGPoint(x: x * vc[2] + vc[0], y: y * vc[2] + vc[1]) }
+        let (midA, midB) = ((ba[0] + ba[2]) / 2, (bb[0] + bb[2]) / 2)
         tool = .arrow
-        await drag(line(CGPoint(x: 780, y: 220), CGPoint(x: 1020, y: 340)))
+        // Pressed and let go a little off the middles of the sides: both ends snap onto them.
+        await drag(line(view(midA + 7, ba[3] + 6), view(midB - 8, bb[1] - 5)))
         perform { session.setArrowType(arrowType: .elbow) }
         let down = session.connectorPoints()
         let dp = stride(from: 0, to: down.count - 1, by: 2).map { CGPoint(x: down[$0], y: down[$0 + 1]) }
+        let snapped = dp.count >= 2 && abs(dp[0].x - midA) < 0.01 && abs(dp[dp.count - 1].x - midB) < 0.01
+        check(snapped, "arrow ends let go near the middle of a side snap onto it (\(dp.first?.x ?? 0), want \(midA); \(dp.last?.x ?? 0), want \(midB))")
         let leavesDown = dp.count >= 4 && abs(dp[0].x - dp[1].x) < 0.01 && dp[1].y > dp[0].y
         let entersDown = dp.count >= 4 && abs(dp[dp.count - 1].x - dp[dp.count - 2].x) < 0.01 && dp[dp.count - 1].y > dp[dp.count - 2].y
         check(leavesDown && entersDown && session.boundEnds() >= 2,

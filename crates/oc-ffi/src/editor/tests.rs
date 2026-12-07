@@ -527,6 +527,57 @@ fn elbow_arrows_leave_through_the_edge_they_start_on() {
 }
 
 #[test]
+fn arrow_ends_snap_to_the_middle_of_a_side() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 200.0, 100.0);
+    // An end let go near the bottom middle lands exactly on it (bound at [0.5, 1]).
+    let id = arrow(&mut e, (-300.0, 300.0), (93.0, 109.0));
+    let l = e.doc.scene.get(&id).unwrap();
+    let b = l.end_binding.as_ref().expect("bound");
+    assert_eq!((b.element_id.as_str(), b.focus), (a.as_str(), [0.5, 1.0]));
+    // Away from the middles the end stays where it was let go (still bound).
+    let id = arrow(&mut e, (-300.0, 300.0), (30.0, 104.0));
+    let b = e.doc.scene.get(&id).unwrap().end_binding.clone().expect("bound");
+    assert!((b.focus[0] - 0.15).abs() < 1e-6 && b.focus[1] == 1.0, "{:?}", b.focus);
+    // The start snaps too: pressing near the right middle starts there.
+    let id = arrow(&mut e, (206.0, 45.0), (500.0, 45.0));
+    let b = e.doc.scene.get(&id).unwrap().start_binding.clone().expect("bound");
+    assert_eq!(b.focus, [1.0, 0.5]);
+    // Dragging an existing end onto a middle snaps it as well.
+    let c = rect(&mut e, 400.0, 200.0, 100.0, 100.0);
+    let id2 = arrow(&mut e, (100.0, -200.0), (600.0, -200.0));
+    select(&mut e, &[&id2]);
+    let (_, h) = e.handles().into_iter().find(|(h, _)| *h == Handle::End).expect("end handle");
+    e.pointer_down(h, false, 0.5, false);
+    e.pointer_drag(Point::new(455.0, 195.0), false, 0.5);
+    assert_eq!(e.bind_anchor(), Some(Point::new(450.0, 200.0)), "the snapped middle is shown while dragging");
+    e.pointer_up(Point::new(455.0, 195.0), false, 0.5);
+    let b = e.doc.scene.get(&id2).unwrap().end_binding.clone().expect("bound");
+    assert_eq!((b.element_id.as_str(), b.focus), (c.as_str(), [0.5, 0.0]));
+    assert!(e.bind_anchor().is_none());
+}
+
+#[test]
+fn aiming_the_arrow_tool_shows_the_shape_and_its_snap_point() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 200.0, 100.0);
+    e.set_tool(Tool::Arrow);
+    assert!(e.aim(Point::new(100.0, 96.0)));
+    assert_eq!(e.bind_hover().map(|s| s.id.clone()), Some(a.clone()));
+    assert_eq!(e.bind_anchor(), Some(Point::new(100.0, 100.0)));
+    assert!(!e.aim(Point::new(101.0, 97.0)), "no change, no redraw");
+    // Inside but away from the middles: the shape, no snap point.
+    assert!(e.aim(Point::new(50.0, 50.0)));
+    assert!(e.bind_hover().is_some() && e.bind_anchor().is_none());
+    assert!(e.aim(Point::new(600.0, 600.0)));
+    assert!(e.bind_hover().is_none());
+    // Not with other tools.
+    e.set_tool(Tool::Select);
+    e.aim(Point::new(100.0, 96.0));
+    assert!(e.bind_hover().is_none());
+}
+
+#[test]
 fn clicking_an_elbow_segment_selects_the_arrow() {
     let mut e = ed();
     rect(&mut e, 0.0, 0.0, 100.0, 100.0);

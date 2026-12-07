@@ -457,6 +457,14 @@ impl State {
             }
             p.close_path();
             Painter::stroke(f, to_dev, &p, &pen(2.0), accent);
+            // The middle of each side, where a line end snaps; the one it snapped to is filled.
+            let snapped = self.ed.bind_anchor();
+            for a in oc_model::connect::anchors(t) {
+                let on = snapped.is_some_and(|s| s.distance(a) < 1e-6);
+                let dot = Circle::new(cam.to_screen(a), if on { 5.0 } else { 4.0 }).to_path(0.1);
+                Painter::fill(f, to_dev, &dot, if on { accent } else { handle_fill });
+                Painter::stroke(f, to_dev, &dot, &pen(1.5), accent);
+            }
         }
         let selected = self.ed.selected();
         if selected.len() > 1 {
@@ -693,6 +701,15 @@ impl CanvasSession {
 
     pub fn hover(&self, x: f64, y: f64) -> Hover {
         self.lock().ed.hover(Point::new(x, y))
+    }
+
+    /// The pointer moved with no button down: with the Arrow or Line tool, outline the shape a
+    /// line started here would attach to and show its snap points.
+    pub fn aim(&self, x: f64, y: f64) {
+        let mut s = self.lock();
+        if s.ed.aim(Point::new(x, y)) {
+            s.dirty = true;
+        }
     }
 
     pub fn is_dragging(&self) -> bool {

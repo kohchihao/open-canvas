@@ -15,7 +15,45 @@ use super::Editor;
 /// How close (in view points) an end must come to a shape to attach to it.
 pub const BIND_DISTANCE: f64 = 8.0;
 
+/// How close (in view points) a line end must come to the middle of a shape's side to snap onto it.
+pub const ANCHOR_SNAP: f64 = 14.0;
+
 impl Editor {
+    /// Where a line end dragged to `world` goes, and the shape it attaches to: exactly onto the
+    /// middle of a side when near one, else the point itself on a shape, else the grid.
+    pub(super) fn end_target(&mut self, world: Point, line: &str, other: Option<&str>) -> (Point, Option<String>) {
+        let radius = ANCHOR_SNAP / self.camera.zoom;
+        if let Some((t, a)) = connect::nearest_anchor(&self.doc.scene, world, radius, line, other) {
+            let id = t.id.clone();
+            self.bind_anchor = Some(a);
+            return (a, Some(id));
+        }
+        self.bind_anchor = None;
+        match self.bind_candidate(world, line, other) {
+            Some(t) => (world, Some(t)),
+            None => (self.grid(world), None),
+        }
+    }
+
+    /// With the Arrow or Line tool and no button down: the shape (and side middle) a line started
+    /// at `screen` would attach to, shown before pressing. True when that changed.
+    pub fn aim(&mut self, screen: Point) -> bool {
+        let before = (self.bind_hover.clone(), self.bind_anchor);
+        if matches!(self.tool, super::Tool::Arrow | super::Tool::Line) && matches!(self.gesture, super::Gesture::None) {
+            let (_, target) = self.end_target(self.camera.to_world(screen), "", None);
+            self.bind_hover = target;
+        } else if matches!(self.gesture, super::Gesture::None) {
+            self.bind_hover = None;
+            self.bind_anchor = None;
+        }
+        before != (self.bind_hover.clone(), self.bind_anchor)
+    }
+
+    /// The side middle a dragged line end has snapped to, if any.
+    pub fn bind_anchor(&self) -> Option<Point> {
+        self.bind_hover.as_ref().and(self.bind_anchor)
+    }
+
     /// The shape a line end dragged to `world` would attach to (not the line itself, nor `other`,
     /// the shape its other end is on).
     pub(super) fn bind_candidate(&self, world: Point, line: &str, other: Option<&str>) -> Option<String> {
