@@ -875,6 +875,20 @@ impl Editor {
         }
     }
 
+    /// A right-click: the shape under the pointer becomes the selection unless it is already in it.
+    pub fn select_for_menu(&mut self, screen: Point) {
+        if self.tool != Tool::Select || self.is_dragging() {
+            return;
+        }
+        let p = self.camera.to_world(screen);
+        match self.doc.scene.hit(p, self.tolerance()).map(|e| e.id.clone()) {
+            Some(id) if !self.selection.contains(&id) => self.set_selection(vec![id]),
+            Some(_) => {}
+            None if self.frame_contains(p) => {}
+            None => self.set_selection(Vec::new()),
+        }
+    }
+
     pub fn select_all(&mut self) {
         self.cancel_gesture();
         self.tool = Tool::Select;

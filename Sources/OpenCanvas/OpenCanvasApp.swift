@@ -62,6 +62,9 @@ struct EditorCommands: Commands {
         CommandGroup(replacing: .importExport) {
             Button("Export as PNG…") { model.exportPNGWithPanel() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+            Button("Export Selection as PNG…") { model.exportPNGWithPanel(selection: true) }
+                .keyboardShortcut("e", modifiers: [.command, .shift, .option])
+                .disabled(model.state.selectionCount == 0)
             Button("Export as SVG…") {}.disabled(true)
             Button("Export as Excalidraw File…") {}.disabled(true)
         }
@@ -69,6 +72,9 @@ struct EditorCommands: Commands {
             Button("Duplicate") { model.perform { model.session.duplicate() } }
                 .keyboardShortcut("d")
                 .disabled(model.editingText || model.state.selectionCount == 0)
+            Button(model.state.selectionCount > 0 ? "Copy Selection as PNG" : "Copy Canvas as PNG") { model.copyAsPNG() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.editingText || model.state.shapeCount == 0)
         }
         CommandMenu("Tools") {
             ForEach(Array(Tool.menuGroups.enumerated()), id: \.offset) { i, group in

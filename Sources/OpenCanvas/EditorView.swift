@@ -285,6 +285,8 @@ struct ExportCapsule: View {
     var body: some View {
         Menu {
             Button("PNG Image…") { model.exportPNGWithPanel() }
+            Button("Selection as PNG…") { model.exportPNGWithPanel(selection: true) }
+                .disabled(model.state.selectionCount == 0)
             Button("SVG Image…") {}.disabled(true)
             Button("Excalidraw File…") {}.disabled(true)
         } label: {

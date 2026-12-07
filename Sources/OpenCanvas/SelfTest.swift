@@ -422,6 +422,17 @@ extension CanvasModel {
         session.setSnap(on: snapToGrid)
         check(onGrid && free.count == 4 && free[2] - free[0] > 93 && free[2] - free[0] < 95 && snapToGrid,
               "snap to grid (on by default) puts a drawn shape on the 20 pt grid; ⌘ draws freely (\(b), \(free), \(snapToGrid))")
+        // Export Selection: only the selected (free) rectangle, tight bounds + 20 pt padding, 2x,
+        // transparent corners; the whole canvas is larger.
+        let sel = try? session.pngData(options: PngOptions(selectionOnly: true, scale: 2, background: false, dark: false))
+        let all = try? session.pngData(options: PngOptions(selectionOnly: false, scale: 2, background: true, dark: false))
+        let rep = sel.flatMap { NSBitmapImageRep(data: $0) }
+        let whole = all.flatMap { NSBitmapImageRep(data: $0) }
+        let w = free.count == 4 ? Int(((free[2] - free[0] + 40) * 2).rounded(.up)) : 0
+        let corner = rep?.colorAt(x: 1, y: 1)?.alphaComponent ?? 1
+        check(rep != nil && abs((rep?.pixelsWide ?? 0) - w) <= 10 && corner < 0.01 && (whole?.pixelsWide ?? 0) > (rep?.pixelsWide ?? 0),
+              "Export Selection as PNG draws only the selection, tight, transparent (\(rep?.pixelsWide ?? 0) px, want \(w))")
+        if let sel { try? sel.write(to: URL(fileURLWithPath: "\(dir)/selection.png")) }
         export(dir, "connectors")
     }
 

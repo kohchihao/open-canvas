@@ -310,6 +310,41 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     @objc func delete(_ sender: Any?) { model.perform { model.session.deleteSelection() } }
     @objc override func selectAll(_ sender: Any?) { model.perform { model.session.selectAll() } }
 
+    @objc func duplicateSelection(_ sender: Any?) { model.perform { model.session.duplicate() } }
+    @objc func copyAsPNG(_ sender: Any?) { model.copyAsPNG() }
+    @objc func exportSelectionPNG(_ sender: Any?) { model.exportPNGWithPanel(selection: true) }
+
+    /// Right-click: selects the shape under the pointer, then offers what applies to it.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard model.tool == .select, !model.editingText else { return nil }
+        let p = point(event)
+        model.session.selectForMenu(x: p.x, y: p.y)
+        model.refresh()
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        if model.state.selectionCount > 0 {
+            add("Cut", #selector(cut(_:)))
+            add("Copy", #selector(copy(_:)))
+        }
+        if model.state.canPaste { add("Paste", #selector(paste(_:))) }
+        if model.state.selectionCount > 0 {
+            add("Duplicate", #selector(duplicateSelection(_:)))
+            add("Delete", #selector(delete(_:)))
+            menu.addItem(.separator())
+            add("Copy as PNG", #selector(copyAsPNG(_:)))
+            add("Export Selection as PNG…", #selector(exportSelectionPNG(_:)))
+        } else if model.state.shapeCount > 0 {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            add("Select All", #selector(selectAll(_:)))
+            add("Copy Canvas as PNG", #selector(copyAsPNG(_:)))
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)):

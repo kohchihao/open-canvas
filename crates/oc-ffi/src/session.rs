@@ -186,6 +186,19 @@ pub struct FrameReport {
     pub error: Option<String>,
 }
 
+/// What a PNG export draws and how.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct PngOptions {
+    /// Only the selected shapes (the whole canvas when nothing is selected).
+    pub selection_only: bool,
+    /// Pixels per point, 1–4.
+    pub scale: f64,
+    /// Fill with the canvas colour; transparent otherwise.
+    pub background: bool,
+    /// Dark-mode colours (light ink on a dark canvas).
+    pub dark: bool,
+}
+
 /// What the inspector and menus show.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct EditorState {
@@ -950,6 +963,26 @@ impl CanvasSession {
 
     pub fn reset_stats(&self) {
         self.lock().recorder = Recorder::default();
+    }
+
+    /// Right-click at a view point: selects the shape there for the context menu.
+    pub fn select_for_menu(&self, x: f64, y: f64) {
+        self.edit(|ed| ed.select_for_menu(Point::new(x, y)));
+    }
+
+    /// A PNG of the selection (or the whole canvas) with the CPU renderer.
+    pub fn png_data(&self, options: PngOptions) -> Result<Vec<u8>, CanvasError> {
+        let mut s = self.lock();
+        let s = &mut *s;
+        let theme = if options.dark { Theme::Dark } else { Theme::Light };
+        let sel: Vec<oc_model::Element> = s.ed.selected().into_iter().cloned().collect();
+        let out = if options.selection_only && !sel.is_empty() {
+            let part = Scene::from_elements(sel);
+            oc_render::export::render_png_with(&part, &mut s.renderer, options.scale, 20.0, theme, options.background)
+        } else {
+            oc_render::export::render_png_with(&s.ed.doc.scene, &mut s.renderer, options.scale, 20.0, theme, options.background)
+        };
+        Ok(out.map_err(CanvasError::Export)?.png)
     }
 
     /// Exports the canvas to a PNG with the CPU renderer, in the current theme.

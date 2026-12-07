@@ -206,22 +206,38 @@ final class CanvasModel {
         }
     }
 
-    /// File › Export as PNG…: a save panel, then a 2x PNG of the whole canvas.
-    func exportPNGWithPanel() {
+    /// File › Export as PNG… (the whole canvas) and Export Selection as PNG…: a save panel with
+    /// scale, background and appearance options, then the PNG.
+    func exportPNGWithPanel(selection: Bool = false) {
         canvasView?.commitText()
+        let selectionOnly = selection && state.selectionCount > 0
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "\(title.canvas).png"
+        panel.nameFieldStringValue = selectionOnly ? "\(title.canvas) selection.png" : "\(title.canvas).png"
         panel.canCreateDirectories = true
+        let options = PNGExportOptionsView(dark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        panel.accessoryView = options
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            _ = try session.exportPng(path: url.path, scale: 2)
+            let data = try session.pngData(options: options.options(selectionOnly: selectionOnly))
+            try data.write(to: url)
         } catch {
             let alert = NSAlert()
-            alert.messageText = "The canvas couldn’t be exported."
+            alert.messageText = selectionOnly ? "The selection couldn’t be exported." : "The canvas couldn’t be exported."
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }
+    }
+
+    /// Edit › Copy as PNG: the selection (or the whole canvas) at 2x on the pasteboard.
+    func copyAsPNG() {
+        canvasView?.commitText()
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        guard let data = try? session.pngData(options: PngOptions(
+            selectionOnly: state.selectionCount > 0, scale: 2, background: true, dark: dark)) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(data, forType: .png)
     }
 
     func logStats() {

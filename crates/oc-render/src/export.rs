@@ -16,6 +16,11 @@ pub struct Exported {
 /// Renders the whole canvas (plus `padding` world units on each side) at `scale` pixels per
 /// world unit, on the theme's canvas colour (no dot grid). The size is capped at 8192 px per side.
 pub fn render_png(model: &Model, renderer: &mut Renderer, scale: f64, padding: f64, theme: Theme) -> Result<Exported, String> {
+    render_png_with(model, renderer, scale, padding, theme, true)
+}
+
+/// As `render_png`, on a transparent background when `background` is false.
+pub fn render_png_with(model: &Model, renderer: &mut Renderer, scale: f64, padding: f64, theme: Theme, background: bool) -> Result<Exported, String> {
     let bounds = model.bounds().unwrap_or(Rect::new(0.0, 0.0, 100.0, 100.0)).inflate(padding, padding);
     let max_side = 8192.0;
     let scale = scale.min(max_side / bounds.width()).min(max_side / bounds.height());
@@ -24,8 +29,10 @@ pub fn render_png(model: &Model, renderer: &mut Renderer, scale: f64, padding: f
     let transform = Affine::scale(scale) * Affine::translate((-bounds.x0, -bounds.y0));
 
     let mut ctx = RenderContext::new_with(width, height, RenderSettings::default());
-    ctx.set_paint(theme.canvas());
-    ctx.fill_rect(&Rect::new(0.0, 0.0, width as f64, height as f64));
+    if background {
+        ctx.set_paint(theme.canvas());
+        ctx.fill_rect(&Rect::new(0.0, 0.0, width as f64, height as f64));
+    }
     renderer.draw_all(&mut ctx, model, transform, theme);
     ctx.flush();
 
