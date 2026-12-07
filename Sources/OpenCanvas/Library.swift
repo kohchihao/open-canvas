@@ -28,6 +28,7 @@ extension CanvasModel {
         canvasView?.commitText()
         do { try action() } catch { storeWarning = "\(error)" }
         reloadLibrary()
+        loadMissingImages()
     }
 
     func openCanvas(_ id: String) {

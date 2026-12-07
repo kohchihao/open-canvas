@@ -110,6 +110,12 @@ pub fn build(e: &Element) -> Built {
                 }
             }
         }
+        Kind::Image { .. } => {
+            // Shown until the picture is decoded (or when its file is missing).
+            let r = Rect::new(0.0, 0.0, w, h).to_path(0.1);
+            prims.push(Prim { path: r.clone(), paint: Paint::Fill, color: Color::from_rgba8(0x8a, 0x8a, 0x90, 0x30) });
+            prims.push(Prim { path: r, paint: Paint::Stroke(pen(1.0)), color: Color::from_rgba8(0x8a, 0x8a, 0x90, 0x80) });
+        }
         Kind::Rectangle | Kind::Ellipse | Kind::Diamond => {
             let tiny = w < 2.0 || h < 2.0;
             if st.look == Look::Sketchy && !tiny {

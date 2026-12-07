@@ -9,6 +9,7 @@ use oc_model::{Element, Kind, Scene as Model};
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 
+use crate::image::Bitmap;
 use crate::painter::Painter;
 use crate::shapes::{self, Built};
 use crate::theme::Theme;
@@ -53,6 +54,10 @@ fn shape_key(e: &Element) -> u64 {
             f(*font_size, &mut h);
             (*align as u8).hash(&mut h);
         }
+        Kind::Image { file_id } => {
+            8u8.hash(&mut h);
+            file_id.hash(&mut h);
+        }
     }
     h.finish()
 }
@@ -69,6 +74,8 @@ pub struct DrawStats {
 #[derive(Default)]
 pub struct Renderer {
     cache: HashMap<String, Entry>,
+    /// Decoded pictures by file id.
+    images: HashMap<String, Arc<Bitmap>>,
     world: Scene,
     world_valid: bool,
     world_theme: Theme,
@@ -121,7 +128,28 @@ impl Renderer {
         self.cache.retain(|id, _| model.get(id).is_some_and(|e| !e.is_deleted));
     }
 
+    /// Adds a decoded picture; the world scene is redrawn with it.
+    pub fn set_image(&mut self, file_id: &str, bitmap: Arc<Bitmap>) {
+        self.images.insert(file_id.to_string(), bitmap);
+        self.world_valid = false;
+    }
+
+    pub fn has_image(&self, file_id: &str) -> bool {
+        self.images.contains_key(file_id)
+    }
+
+    pub fn image(&self, file_id: &str) -> Option<Arc<Bitmap>> {
+        self.images.get(file_id).cloned()
+    }
+
     pub fn draw_element(&mut self, painter: &mut impl Painter, view: Affine, e: &Element, theme: Theme, alpha: f32) {
+        if let Kind::Image { file_id } = &e.kind {
+            if let Some(bmp) = self.images.get(file_id) {
+                let fit = Affine::scale_non_uniform(e.width / bmp.width as f64, e.height / bmp.height as f64);
+                painter.image(view * e.transform() * fit, bmp, alpha * e.style.opacity.clamp(0.0, 1.0) as f32);
+                return;
+            }
+        }
         let b = self.built(e);
         b.draw(painter, view * e.transform(), theme, alpha);
     }

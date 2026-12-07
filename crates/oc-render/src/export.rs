@@ -68,3 +68,28 @@ pub fn render_thumbnail(model: &Model, renderer: &mut Renderer, width: u16, heig
     let png = pixmap.into_png().map_err(|e| format!("png: {e}"))?;
     Ok(Exported { width: width.max(1), height: height.max(1), png })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::Bitmap;
+    use oc_model::{Element, Kind, Style};
+
+    #[test]
+    fn images_export_with_their_pixels() {
+        let mut e = Element::new(Kind::Image { file_id: "red".into() }, Rect::new(0.0, 0.0, 40.0, 20.0), Style::default(), "a0".into());
+        e.style.opacity = 1.0;
+        let model = Model::from_elements(vec![e]);
+        let mut r = Renderer::new();
+        // Without its picture an image draws a placeholder.
+        let out = render_png_with(&model, &mut r, 1.0, 0.0, Theme::Light, false).unwrap();
+        let p = Pixmap::from_png(std::io::Cursor::new(out.png)).unwrap();
+        assert!(p.sample(20, 10).r < 200);
+        r.set_image("red", Bitmap::new([255, 0, 0, 255].repeat(4), 2, 2).unwrap());
+        let out = render_png_with(&model, &mut r, 1.0, 0.0, Theme::Light, false).unwrap();
+        let p = Pixmap::from_png(std::io::Cursor::new(out.png)).unwrap();
+        let c = p.sample(20, 10);
+        assert!(c.r > 240 && c.g < 10 && c.a > 240, "{c:?}");
+    }
+}
+

@@ -6,12 +6,14 @@ import SwiftUI
 enum ToolSlot: Hashable {
     case tool(Tool)
     case soon(name: String, key: Character, icon: String)
+    /// Image (I): opens a file panel rather than staying on as a tool.
+    case image
 
     static let all: [ToolSlot] = [
         .tool(.select), .tool(.rectangle), .tool(.ellipse), .tool(.diamond), .tool(.arrow), .tool(.line),
         .tool(.pen), .tool(.text),
         .soon(name: "Sticky Note", key: "n", icon: "M4 4h16v10l-6 6H4zM14 20v-6h6"),
-        .soon(name: "Image", key: "i", icon: "M3 5h18v14H3zM21 16l-5-5-8 8"),
+        .image,
         .tool(.eraser),
     ]
 
@@ -19,6 +21,7 @@ enum ToolSlot: Hashable {
         switch self {
         case .tool(let t): t.name
         case .soon(let name, _, _): name
+        case .image: "Image"
         }
     }
 
@@ -26,6 +29,7 @@ enum ToolSlot: Hashable {
         switch self {
         case .tool(let t): t.icon
         case .soon(_, _, let icon): icon
+        case .image: "M3 5h18v14H3zM21 16l-5-5-8 8"
         }
     }
 
@@ -33,6 +37,7 @@ enum ToolSlot: Hashable {
         switch self {
         case .tool(let t): t.help
         case .soon: "Coming soon"
+        case .image: "Add a picture (I)"
         }
     }
 }

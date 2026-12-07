@@ -9,6 +9,7 @@
 pub mod export;
 pub mod freehand;
 pub mod gpu;
+pub mod image;
 pub mod painter;
 pub mod render;
 pub mod rough;

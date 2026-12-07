@@ -226,6 +226,13 @@ struct ToolCapsule: View {
                     } content: {
                         PathIcon(d: slot.icon)
                     }
+                case .image:
+                    CapsuleButton(label: slot.name, help: slot.help, selected: false,
+                                  accent: Color(hex: model.title.spaceColor), palette: palette) {
+                        model.chooseImage()
+                    } content: {
+                        PathIcon(d: slot.icon)
+                    }
                 case .soon:
                     CapsuleButton(label: slot.name, help: slot.help, selected: false, accent: .clear, palette: palette) {
                     } content: {

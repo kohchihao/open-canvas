@@ -49,6 +49,10 @@ final class CanvasModel {
             session.setSnap(on: snapToGrid)
         }
     }
+    /// Pictures whose stored bytes could not be decoded (not retried).
+    @ObservationIgnored var failedImages: Set<String> = []
+    /// The pasteboard's change count when Copy as PNG last wrote to it (⌘V then pastes shapes).
+    @ObservationIgnored var ownPasteboardChange = -1
     var showHUD = false
     var hud = HUDText()
     var adapter = "?"
@@ -98,6 +102,7 @@ final class CanvasModel {
         self.zoom = session.zoom()
         session.setSnap(on: snapToGrid)
         reloadLibrary()
+        loadMissingImages()
         updateInsets()
     }
 
@@ -136,6 +141,7 @@ final class CanvasModel {
         let v = session.stateVersion()
         if v != state.version {
             state = session.state()
+            loadMissingImages()
         }
         let z = session.zoom()
         if abs(z - zoom) > 1e-9 { zoom = z }
@@ -238,6 +244,7 @@ final class CanvasModel {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setData(data, forType: .png)
+        ownPasteboardChange = pb.changeCount
     }
 
     func logStats() {

@@ -433,6 +433,23 @@ extension CanvasModel {
         check(rep != nil && abs((rep?.pixelsWide ?? 0) - w) <= 10 && corner < 0.01 && (whole?.pixelsWide ?? 0) > (rep?.pixelsWide ?? 0),
               "Export Selection as PNG draws only the selection, tight, transparent (\(rep?.pixelsWide ?? 0) px, want \(w))")
         if let sel { try? sel.write(to: URL(fileURLWithPath: "\(dir)/selection.png")) }
+        // Images: a 64×32 PNG (red left half, blue right) is added, drawn and exported.
+        let pic = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 32, bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+        for x in 0..<64 { for y in 0..<32 { pic.setColor(x < 32 ? NSColor(deviceRed: 1, green: 0, blue: 0, alpha: 1) : NSColor(deviceRed: 0, green: 0, blue: 1, alpha: 1), atX: x, y: y) } }
+        let before = session.elementCount()
+        let added = insertImage(data: pic.representation(using: .png, properties: [:])!, at: CGPoint(x: 700, y: 560))
+        let shotData = try? session.pngData(options: PngOptions(selectionOnly: true, scale: 1, background: false, dark: false))
+        if let shotData { try? shotData.write(to: URL(fileURLWithPath: "\(dir)/image.png")) }
+        let shot = shotData.flatMap { NSBitmapImageRep(data: $0) }
+        let mid = shot.map { $0.pixelsHigh / 2 } ?? 0
+        let left = shot?.colorAt(x: (shot?.pixelsWide ?? 0) / 2 - 12, y: mid)
+        let right = shot?.colorAt(x: (shot?.pixelsWide ?? 0) / 2 + 12, y: mid)
+        check(added && session.elementCount() == before + 1 && session.missingImages().isEmpty && state.title == "Image"
+              && (left?.redComponent ?? 0) > 0.9 && (right?.blueComponent ?? 0) > 0.9,
+              "an image is added, selected, drawn and exported with its pixels (\(added) \(session.elementCount() - before) \(session.missingImages()) \(state.title) \(String(describing: left)) \(String(describing: right)) \(shot?.pixelsWide ?? 0))")
+        perform { session.escape() }
         // Groups: ⌘G, a click on one member selects all; a double-click enters; ⇧⌘G undoes it.
         perform { session.selectAll() }
         let n = state.selectionCount
@@ -445,7 +462,7 @@ extension CanvasModel {
         perform { session.escape() }
         perform { session.ungroup() }
         await click(CGPoint(x: 200, y: 250))
-        check(n == 5 && grouped && inner && state.selectionCount == 1 && state.undoLabel == "Ungroup",
+        check(n == 6 && grouped && inner && state.selectionCount == 1 && state.undoLabel == "Ungroup",
               "Group: a click selects the whole group, a double-click one member; Ungroup splits it")
         export(dir, "connectors")
     }
@@ -457,7 +474,9 @@ extension CanvasModel {
         if let second = canvases.first(where: { $0.name == "Second" }) {
             let back = canvasId
             openCanvas(second.id)
-            bound = "\(session.boundEnds())"
+            let missing = session.missingImages().count
+            refresh()
+            bound = "\(session.boundEnds()), images to decode \(missing) → \(session.missingImages().count)"
             openCanvas(back)
         }
         let line = "reopened: \(session.elementCount()) shapes, zoom \(Int(session.zoom() * 100))%, bound ends on Second \(bound)\n"

@@ -982,6 +982,53 @@ impl CanvasSession {
         self.edit(|ed| ed.enter_group(Point::new(x, y)))
     }
 
+    /// Adds a picture: its file bytes are stored once by `file_id` (SHA-256 hex), its decoded
+    /// premultiplied RGBA8 pixels are drawn, and it is placed at view point (x, y) at `width` ×
+    /// `height` points (fitted to 800). Returns the new element's id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_image(
+        &self,
+        file_id: String,
+        mime: String,
+        bytes: Vec<u8>,
+        rgba: Vec<u8>,
+        pixel_width: u32,
+        pixel_height: u32,
+        width: f64,
+        height: f64,
+        x: f64,
+        y: f64,
+    ) -> Result<String, CanvasError> {
+        self.store()?.put_asset(&file_id, &mime, &bytes).map_err(CanvasError::Store)?;
+        let bmp = oc_render::image::Bitmap::new(rgba, pixel_width, pixel_height)
+            .ok_or_else(|| CanvasError::Export("the picture could not be decoded".into()))?;
+        let mut s = self.lock();
+        s.renderer.set_image(&file_id, bmp);
+        let id = s.ed.add_image(&file_id, (width, height), Point::new(x, y));
+        s.after_edit();
+        Ok(id)
+    }
+
+    /// Pictures on this canvas that are not decoded yet (after opening it or an undo).
+    pub fn missing_images(&self) -> Vec<String> {
+        let s = self.lock();
+        s.ed.image_files().into_iter().filter(|f| !s.renderer.has_image(f)).collect()
+    }
+
+    /// A stored picture's file bytes, for decoding on the Swift side.
+    pub fn image_file(&self, file_id: String) -> Option<Vec<u8>> {
+        self.store().ok()?.asset(&file_id).ok().flatten().map(|(_, data)| data)
+    }
+
+    /// Hands over a decoded picture (premultiplied RGBA8).
+    pub fn set_image_pixels(&self, file_id: String, rgba: Vec<u8>, pixel_width: u32, pixel_height: u32) {
+        if let Some(bmp) = oc_render::image::Bitmap::new(rgba, pixel_width, pixel_height) {
+            let mut s = self.lock();
+            s.renderer.set_image(&file_id, bmp);
+            s.dirty = true;
+        }
+    }
+
     /// Right-click at a view point: selects the shape there for the context menu.
     pub fn select_for_menu(&self, x: f64, y: f64) {
         self.edit(|ed| ed.select_for_menu(Point::new(x, y)));

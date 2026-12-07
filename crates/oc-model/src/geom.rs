@@ -66,7 +66,7 @@ pub fn outline(e: &Element) -> BezPath {
         Kind::Diamond if e.style.corners == Corners::Sharp => diamond(r),
         Kind::Diamond => round_diamond(r),
         Kind::Line { .. } | Kind::Arrow { .. } | Kind::Freedraw { .. } => polyline(&e.local_points()),
-        Kind::Text { .. } => r.to_path(0.1),
+        Kind::Text { .. } | Kind::Image { .. } => r.to_path(0.1),
     }
 }
 
@@ -128,7 +128,7 @@ pub fn hit_test(e: &Element, world: Point, tolerance: f64) -> bool {
     let local = e.transform().inverse() * world;
     let reach = tolerance + e.style.stroke_width / 2.0;
     match &e.kind {
-        Kind::Text { .. } => e.local_rect().inflate(tolerance, tolerance).contains(local),
+        Kind::Text { .. } | Kind::Image { .. } => e.local_rect().inflate(tolerance, tolerance).contains(local),
         Kind::Line { .. } | Kind::Arrow { .. } => distance_to_polyline(&e.local_points(), local) <= reach,
         Kind::Freedraw { .. } => distance_to_polyline(&e.local_points(), local) <= reach + e.style.stroke_width,
         _ => {

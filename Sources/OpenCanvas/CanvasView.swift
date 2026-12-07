@@ -34,6 +34,45 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
         CanvasNSView.registerFont()
+        registerForDraggedTypes([.fileURL, .png, .tiff])
+    }
+
+    // MARK: Dropping pictures
+
+    /// Picture data on a pasteboard: image files first, then PNG or TIFF data.
+    static func imageData(on pb: NSPasteboard) -> [Data] {
+        let opts: [NSPasteboard.ReadingOptionKey: Any] = [
+            .urlReadingFileURLsOnly: true,
+            .urlReadingContentsConformToTypes: DecodedImage.types.map(\.identifier),
+        ]
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL], !urls.isEmpty {
+            return urls.compactMap { try? Data(contentsOf: $0) }
+        }
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            if let d = pb.data(forType: type) { return [d] }
+        }
+        return []
+    }
+
+    static func hasImage(on pb: NSPasteboard) -> Bool {
+        let opts: [NSPasteboard.ReadingOptionKey: Any] = [
+            .urlReadingFileURLsOnly: true,
+            .urlReadingContentsConformToTypes: DecodedImage.types.map(\.identifier),
+        ]
+        return pb.canReadObject(forClasses: [NSURL.self], options: opts) || pb.availableType(from: [.png, .tiff]) != nil
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.hasImage(on: sender.draggingPasteboard) ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let p = convert(sender.draggingLocation, from: nil)
+        var added = false
+        for (i, data) in Self.imageData(on: sender.draggingPasteboard).enumerated() {
+            added = model.insertImage(data: data, at: CGPoint(x: p.x + Double(i) * 24, y: p.y + Double(i) * 24)) || added
+        }
+        return added
     }
 
     @available(*, unavailable)
@@ -309,9 +348,27 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
 
     // MARK: Edit menu (standard selectors, so a text view gets them while typing)
 
-    @objc func copy(_ sender: Any?) { _ = model.session.copy(); model.refresh() }
-    @objc func cut(_ sender: Any?) { model.perform { model.session.cut() } }
-    @objc func paste(_ sender: Any?) { model.perform { model.session.paste() } }
+    @objc func copy(_ sender: Any?) {
+        _ = model.session.copy()
+        model.ownPasteboardChange = NSPasteboard.general.changeCount
+        model.refresh()
+    }
+    @objc func cut(_ sender: Any?) {
+        model.ownPasteboardChange = NSPasteboard.general.changeCount
+        model.perform { model.session.cut() }
+    }
+    @objc func paste(_ sender: Any?) {
+        // A picture copied elsewhere comes in as an image; shapes copied here paste as shapes.
+        let pb = NSPasteboard.general
+        if pb.changeCount != model.ownPasteboardChange || !model.state.canPaste {
+            let pictures = Self.imageData(on: pb)
+            if !pictures.isEmpty {
+                for data in pictures { model.insertImage(data: data) }
+                return
+            }
+        }
+        model.perform { model.session.paste() }
+    }
     @objc func delete(_ sender: Any?) { model.perform { model.session.deleteSelection() } }
     @objc override func selectAll(_ sender: Any?) { model.perform { model.session.selectAll() } }
 
@@ -360,7 +417,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)):
             return model.state.selectionCount > 0
         case #selector(paste(_:)):
-            return model.state.canPaste
+            return model.state.canPaste || Self.hasImage(on: .general)
         case #selector(selectAll(_:)):
             return model.state.shapeCount > 0
         default:

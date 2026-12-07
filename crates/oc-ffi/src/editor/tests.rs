@@ -623,3 +623,21 @@ fn groups_select_move_duplicate_and_ungroup_together() {
     e.pointer_up(Point::new(0.0, 60.0), false, 0.5);
     assert_eq!(e.selection, vec![a]);
 }
+
+#[test]
+fn images_are_fitted_selected_and_keep_their_proportions() {
+    let mut e = ed();
+    let id = e.add_image("abc", (1600.0, 1200.0), Point::new(500.0, 400.0));
+    let im = e.doc.scene.get(&id).unwrap().clone();
+    assert_eq!((im.width, im.height), (800.0, 600.0));
+    assert_eq!(im.center(), Point::new(500.0, 400.0));
+    assert_eq!(e.selection, vec![id.clone()]);
+    assert_eq!(e.doc.undo_label(), Some("Add Image"));
+    assert_eq!(e.image_files(), vec!["abc".to_string()]);
+    // Dragging the SE corner sideways scales both ways.
+    let (_, se) = e.handles().into_iter().find(|(h, _)| *h == Handle::SE).unwrap();
+    e.pointer_down(se, false, 0.5, false);
+    e.pointer_up(Point::new(se.x - 400.0, se.y), false, 0.5);
+    let im = e.doc.scene.get(&id).unwrap().clone();
+    assert!((im.width / im.height - 4.0 / 3.0).abs() < 1e-6, "{} × {}", im.width, im.height);
+}

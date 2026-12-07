@@ -58,6 +58,13 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE canvases ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE canvases ADD COLUMN archived_at INTEGER;
      UPDATE spaces SET sort = '00000000' WHERE sort = 'a0';",
+    // 3: image (and other file) bytes, once per library, keyed by SHA-256
+    "CREATE TABLE assets (
+        id TEXT PRIMARY KEY,
+        mime TEXT NOT NULL,
+        data BLOB NOT NULL,
+        created_at INTEGER NOT NULL
+     );",
 ];
 
 /// Colours offered for new Spaces, in order (the default Space uses the first).
@@ -222,6 +229,25 @@ impl Store {
     }
 
     /// Every element of a canvas, deleted ones included, in z order.
+    /// Stores a file's bytes under its id (SHA-256 hex) unless they are there already.
+    pub fn put_asset(&self, id: &str, mime: &str, data: &[u8]) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO assets (id, mime, data, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![id, mime, data, now_ms()],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// A stored file: its MIME type and bytes.
+    pub fn asset(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
+        self.conn
+            .query_row("SELECT mime, data FROM assets WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(err)
+    }
+
     pub fn load_elements(&self, canvas_id: &str) -> Result<Vec<Element>> {
         let mut stmt = self
             .conn

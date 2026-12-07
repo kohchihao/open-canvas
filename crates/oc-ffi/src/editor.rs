@@ -734,16 +734,18 @@ impl Editor {
         }
         let corner = matches!(handle, Handle::NE | Handle::NW | Handle::SE | Handle::SW);
         let has_text = originals.iter().any(|e| matches!(e.kind, Kind::Text { .. }));
+        // Pictures keep their proportions (Shift frees them).
+        let has_image = originals.iter().any(|e| matches!(e.kind, Kind::Image { .. }));
         let min = 1.0 / self.camera.zoom;
         let (fw, fh) = (f.width().max(1e-6), f.height().max(1e-6));
         let mut sx = ((x1 - x0) / fw).abs().max(min / fw);
         let mut sy = ((y1 - y0) / fh).abs().max(min / fh);
-        if (shift || has_text) && corner {
+        if (shift != has_image || has_text) && corner {
             let s = sx.max(sy);
             sx = s;
             sy = s;
         }
-        if has_text && !corner {
+        if (has_text || (has_image && !shift)) && !corner {
             // Text scales uniformly: an edge handle scales both ways.
             let s = if matches!(handle, Handle::E | Handle::W) { sx } else { sy };
             sx = s;
@@ -1051,6 +1053,38 @@ impl Editor {
         }
         self.commit();
         self.set_selection(Vec::new());
+    }
+
+    /// Adds a picture of `size` points centred at view point `screen` (fitted to 800 pt), selects it.
+    pub fn add_image(&mut self, file_id: &str, size: (f64, f64), screen: Point) -> String {
+        self.cancel_gesture();
+        let (mut w, mut h) = (size.0.max(1.0), size.1.max(1.0));
+        let fit = (800.0 / w.max(h)).min(1.0);
+        w *= fit;
+        h *= fit;
+        let c = self.camera.to_world(screen);
+        let style = Style { fill_style: FillStyle::None, ..self.new_style() };
+        let e = Element::new(Kind::Image { file_id: file_id.to_string() }, Rect::from_center_size(c, (w, h)), style, self.doc.scene.next_z());
+        let id = e.id.clone();
+        self.doc.begin("Add Image");
+        self.doc.put(e);
+        self.commit();
+        self.tool = Tool::Select;
+        self.set_selection(vec![id.clone()]);
+        id
+    }
+
+    /// File ids of pictures on the canvas.
+    pub fn image_files(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .doc
+            .scene
+            .live()
+            .filter_map(|e| if let Kind::Image { file_id } = &e.kind { Some(file_id.clone()) } else { None })
+            .collect();
+        v.sort();
+        v.dedup();
+        v
     }
 
     /// Adds many shapes as one undo step (benchmarks, tests).

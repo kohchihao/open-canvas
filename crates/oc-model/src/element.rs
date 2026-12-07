@@ -128,6 +128,8 @@ pub enum Kind {
     /// Points with pressure (x, y, pressure 0..1).
     Freedraw { points: Vec<[f64; 3]>, simulate_pressure: bool },
     Text { text: String, font_size: f64, align: TextAlign },
+    /// A picture; its bytes are stored once per library under `file_id` (SHA-256 hex).
+    Image { file_id: String },
 }
 
 impl Kind {
@@ -140,6 +142,7 @@ impl Kind {
             Kind::Arrow { .. } => "Arrow",
             Kind::Freedraw { .. } => "Drawing",
             Kind::Text { .. } => "Text",
+            Kind::Image { .. } => "Image",
         }
     }
 

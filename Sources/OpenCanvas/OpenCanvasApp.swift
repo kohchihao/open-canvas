@@ -93,6 +93,11 @@ struct EditorCommands: Commands {
                         // Letters type into the text view while a text is being edited.
                         .disabled(model.editingText)
                 }
+                if i == 1 {
+                    Button("Image…") { model.chooseImage() }
+                        .keyboardShortcut("i", modifiers: [])
+                        .disabled(model.editingText)
+                }
             }
         }
         CommandGroup(before: .toolbar) {
