@@ -543,7 +543,15 @@ extension CanvasModel {
         if let imported { archiveCanvas(imported) }
         // Excalidraw: the canvas goes out as .excalidraw and comes back in as the same shapes.
         let exc = session.excalidrawData(selectionOnly: false)
-        try? Data(exc.utf8).write(to: URL(fileURLWithPath: "\(dir)/canvas.excalidraw"))
+        let excURL = URL(fileURLWithPath: "\(dir)/canvas.excalidraw")
+        try? Data(exc.utf8).write(to: excURL)
+        try? Data(session.sceneJson(selectionOnly: false).utf8).write(to: URL(fileURLWithPath: "\(dir)/canvas.ocanvas"))
+        // Files with these extensions can be picked in Import… and dropped (their type is one we accept).
+        let fileTypes = ["canvas.excalidraw", "canvas.ocanvas"].compactMap {
+            try? URL(fileURLWithPath: "\(dir)/\($0)").resourceValues(forKeys: [.contentTypeKey]).contentType
+        }
+        check(fileTypes.count == 2 && fileTypes.allSatisfy { t in Self.droppableTypes.contains { t.conforms(to: $0) } },
+              "Import… and drop accept .excalidraw and .ocanvas files as the system types them (\(fileTypes.map(\.identifier)))")
         let parsed = (try? JSONSerialization.jsonObject(with: Data(exc.utf8))) as? [String: Any]
         let converted = session.convertExcalidraw(bytes: Data(exc.utf8))
         let stickies: UInt64 = 1

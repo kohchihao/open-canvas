@@ -4,8 +4,11 @@ import UniformTypeIdentifiers
 
 /// Files in and out: SVG, `.ocanvas` documents, PNGs that carry their scene, and Excalidraw files.
 extension CanvasModel {
-    static let ocanvasType = UTType(filenameExtension: "ocanvas", conformingTo: .json) ?? .json
-    static let excalidrawType = UTType(filenameExtension: "excalidraw", conformingTo: .json) ?? .json
+    // The type the system gives files with the extension (a dynamic type unless an app declares
+    // one). Asking for one that conforms to JSON would make a different type the files don't have,
+    // and the open panel would grey them out.
+    static let ocanvasType = UTType(filenameExtension: "ocanvas") ?? .data
+    static let excalidrawType = UTType(filenameExtension: "excalidraw") ?? .data
     static let svgPasteboardType = NSPasteboard.PasteboardType("public.svg-image")
 
     /// What can be dropped or pasted onto the canvas as a file.
