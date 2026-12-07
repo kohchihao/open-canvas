@@ -854,4 +854,40 @@ mod tests {
         let back = import(out.as_bytes()).unwrap();
         assert!(back.skipped.is_empty(), "{:?}", back.skipped);
     }
+
+    /// Marcus's own drawing, saved by excalidraw.com (Dec 2026): 79 live shapes, 2 deleted, 14 labels
+    /// inside boxes, Excalifont (fontFamily 8).
+    #[test]
+    fn real_file_mezastar() {
+        let i = import(include_bytes!("../tests/fixtures/mezastar.excalidraw")).unwrap();
+        assert_eq!(i.elements.len(), 79);
+        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        let texts = i.elements.iter().filter(|e| matches!(e.kind, Kind::Text { .. })).count();
+        assert_eq!(texts, 50);
+        // Each label is grouped with its box (OpenCanvas has no containers).
+        let grouped = i.elements.iter().filter(|e| matches!(e.kind, Kind::Text { .. }) && !e.group_ids.is_empty()).count();
+        assert!(grouped >= 14, "{grouped}");
+        let back = import(export(&i.elements, |_| None).as_bytes()).unwrap();
+        assert_eq!(back.elements.len(), 79);
+    }
+
+    /// What excalidraw.com put on the clipboard for ⌘C (Marcus, Dec 2026): `excalidraw/clipboard`,
+    /// 49 elements, 7 of them labels inside boxes.
+    #[test]
+    fn real_clipboard_from_excalidraw() {
+        let i = import(include_bytes!("../tests/fixtures/clipboard.json")).unwrap();
+        assert_eq!(i.elements.len(), 49);
+        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        let get = |id: &str| i.elements.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} missing"));
+        let label = get("3DmMScWuN2wMQzqCSvdkz");
+        assert!(matches!(&label.kind, Kind::Text { text, .. } if text == "Galaxy V2"));
+        let boxed = get("kA-7n85SjPo-_nsLfY6Kv");
+        assert!(!label.group_ids.is_empty() && label.group_ids == boxed.group_ids);
+        // The label sits inside its box.
+        let (b, l) = (boxed.world_bounds(), label.world_bounds());
+        assert!(l.x0 >= b.x0 - 1.0 && l.x1 <= b.x1 + 1.0 && l.y0 >= b.y0 - 1.0 && l.y1 <= b.y1 + 1.0,
+                "{l:?} in {b:?}");
+        assert!(matches!(&get("NfuJS2P-8065ocokxT5Xq").kind, Kind::Text { text, .. } if text == "MyMezaDex"));
+        assert!(matches!(get("7vUIdvQnK8uL-HtMZSpO2").kind, Kind::Line { .. }));
+    }
 }

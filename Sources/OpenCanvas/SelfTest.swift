@@ -584,6 +584,31 @@ extension CanvasModel {
         check(found && pasted == count + stickies,
               "⌘V of shapes copied in Excalidraw adds them (\(pasted), want \(count + stickies))")
         undo()
+        // Real Excalidraw output (crates/oc-ffi/tests/fixtures, from Marcus): what excalidraw.com puts
+        // on the clipboard, pasted with ⌘V, and a file it saved, opened with Import….
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../crates/oc-ffi/tests/fixtures").standardized
+        if let realClip = try? String(contentsOf: fixtures.appendingPathComponent("clipboard.json"), encoding: .utf8) {
+            cpb.clearContents()
+            cpb.setString(realClip, forType: .string)
+            let before5 = session.elementCount()
+            canvasView?.paste(from: cpb)
+            let realPasted = session.elementCount() - before5
+            cpb.releaseGlobally()
+            check(realPasted == 49, "⌘V of a real excalidraw.com copy adds all its shapes (\(realPasted), want 49)")
+            undo()
+        } else {
+            check(false, "the Excalidraw fixtures are at \(fixtures.path)")
+        }
+        let realFile = fixtures.appendingPathComponent("mezastar.excalidraw")
+        let here2 = canvasId
+        importFile(at: realFile)
+        let realCount = session.elementCount()
+        let realCanvas = canvasId
+        check(realCanvas != here2 && realCount == 79 && title.canvas == "mezastar",
+              "Import… opens a real Excalidraw file as a new canvas with all its shapes (\(realCount), want 79)")
+        openCanvas(here2)
+        if realCanvas != here2 { archiveCanvas(realCanvas) }
         perform { session.escape() }
         export(dir, "connectors")
     }
