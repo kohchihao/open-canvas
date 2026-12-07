@@ -70,6 +70,10 @@ extension CanvasModel {
     }
     func setPinned(_ id: String, _ on: Bool) { library { try session.setPinned(id: id, pinned: on) } }
     func archiveCanvas(_ id: String) { library { try session.archiveCanvas(id: id) } }
+    func setSpaceIcon(_ id: String, _ icon: String) {
+        guard let s = spaces.first(where: { $0.id == id }) else { return }
+        library { try session.setSpaceStyle(id: id, color: s.color, icon: icon) }
+    }
     func setSpaceColor(_ hex: String) {
         guard let s = currentSpace else { return }
         library { try session.setSpaceStyle(id: s.id, color: hex, icon: s.icon) }
@@ -173,6 +177,7 @@ private struct SpacePage: View {
     @State private var search = ""
     @State private var renaming: String?
     @State private var draft = ""
+    @State private var pickingIcon = false
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -235,6 +240,7 @@ private struct SpacePage: View {
                     Button(name) { model.setSpaceColor(hex) }
                 }
             }
+            Button("Icon…") { pickingIcon = true }
         } label: {
             HStack(spacing: Space.s) {
                 RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent).frame(width: 24, height: 24)
@@ -255,6 +261,9 @@ private struct SpacePage: View {
         .menuIndicator(.hidden)
         .help("Switch Space")
         .accessibilityLabel("Space \(space.name)")
+        .popover(isPresented: $pickingIcon, arrowEdge: .trailing) {
+            IconPicker(icon: Binding(get: { space.icon }, set: { model.setSpaceIcon(space.id, $0) }))
+        }
     }
 
     private func homeRow(_ p: Palette, _ accent: Color) -> some View {

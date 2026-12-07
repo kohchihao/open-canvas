@@ -310,6 +310,12 @@ extension CanvasModel {
         check(showHome && canvases.count == 2 && thumbs == 2, "All Canvases shows both canvases as cards with pictures (\(thumbs))")
         openCanvas(first)
         check(!showHome && canvasId == first, "clicking a card opens its canvas")
+        setSpaceIcon(spaceId, "🧭")
+        let iconSet = currentSpace?.icon == "🧭"
+        setSpaceIcon(spaceId, "star.fill")
+        check(iconSet && currentSpace?.icon == "star.fill" && SpaceIcons.all.count > 50 && EmojiCatalog.search("compass").contains("🧭"),
+              "Space icons: emoji and SF Symbols are saved; emoji search finds compass")
+        setSpaceIcon(spaceId, "")
         setFocusMode(true)
         await pause(700)
         let hAll = canvasView?.bounds.height ?? 0
