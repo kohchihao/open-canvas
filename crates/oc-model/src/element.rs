@@ -130,6 +130,8 @@ pub enum Kind {
     Text { text: String, font_size: f64, align: TextAlign },
     /// A picture; its bytes are stored once per library under `file_id` (SHA-256 hex).
     Image { file_id: String },
+    /// A sticky note: a coloured card with text wrapped inside it.
+    Sticky { text: String, font_size: f64 },
 }
 
 impl Kind {
@@ -143,6 +145,7 @@ impl Kind {
             Kind::Freedraw { .. } => "Drawing",
             Kind::Text { .. } => "Text",
             Kind::Image { .. } => "Image",
+            Kind::Sticky { .. } => "Sticky Note",
         }
     }
 

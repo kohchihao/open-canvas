@@ -58,6 +58,11 @@ fn shape_key(e: &Element) -> u64 {
             8u8.hash(&mut h);
             file_id.hash(&mut h);
         }
+        Kind::Sticky { text, font_size } => {
+            9u8.hash(&mut h);
+            text.hash(&mut h);
+            f(*font_size, &mut h);
+        }
     }
     h.finish()
 }
@@ -76,6 +81,8 @@ pub struct Renderer {
     cache: HashMap<String, Entry>,
     /// Decoded pictures by file id.
     images: HashMap<String, Arc<Bitmap>>,
+    /// A sticky note being typed into: its text is drawn by the text view, not here.
+    pub text_hidden: Option<String>,
     world: Scene,
     world_valid: bool,
     world_theme: Theme,
@@ -151,7 +158,8 @@ impl Renderer {
             }
         }
         let b = self.built(e);
-        b.draw(painter, view * e.transform(), theme, alpha);
+        let without_text = self.text_hidden.as_deref() == Some(e.id.as_str());
+        b.draw_some(painter, view * e.transform(), theme, alpha, without_text);
     }
 
     /// Draws every live element in z order (export).

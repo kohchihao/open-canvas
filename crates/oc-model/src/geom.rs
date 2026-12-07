@@ -57,6 +57,13 @@ pub fn round_diamond(r: Rect) -> BezPath {
 }
 
 /// The clean outline of an element in its local frame. Lines, arrows and drawings are open paths.
+/// Sticky notes: corner radius, inner padding and text size (the mockup's).
+pub const STICKY_RADIUS: f64 = 4.0;
+pub const STICKY_PADDING: f64 = 12.0;
+pub const STICKY_FONT_SIZE: f64 = 13.0;
+pub const STICKY_FILL: &str = "#f8e6a6";
+pub const STICKY_INK: &str = "#3d3420";
+
 pub fn outline(e: &Element) -> BezPath {
     let r = e.local_rect();
     match &e.kind {
@@ -67,6 +74,7 @@ pub fn outline(e: &Element) -> BezPath {
         Kind::Diamond => round_diamond(r),
         Kind::Line { .. } | Kind::Arrow { .. } | Kind::Freedraw { .. } => polyline(&e.local_points()),
         Kind::Text { .. } | Kind::Image { .. } => r.to_path(0.1),
+        Kind::Sticky { .. } => RoundedRect::from_rect(r, STICKY_RADIUS).to_path(0.1),
     }
 }
 
@@ -128,7 +136,7 @@ pub fn hit_test(e: &Element, world: Point, tolerance: f64) -> bool {
     let local = e.transform().inverse() * world;
     let reach = tolerance + e.style.stroke_width / 2.0;
     match &e.kind {
-        Kind::Text { .. } | Kind::Image { .. } => e.local_rect().inflate(tolerance, tolerance).contains(local),
+        Kind::Text { .. } | Kind::Image { .. } | Kind::Sticky { .. } => e.local_rect().inflate(tolerance, tolerance).contains(local),
         Kind::Line { .. } | Kind::Arrow { .. } => distance_to_polyline(&e.local_points(), local) <= reach,
         Kind::Freedraw { .. } => distance_to_polyline(&e.local_points(), local) <= reach + e.style.stroke_width,
         _ => {

@@ -72,6 +72,11 @@ impl OutlinePen for Pen<'_> {
 
 /// Lays out `text` (explicit line breaks only) and returns its outlines and size.
 pub fn layout(text: &str, font_size: f64, align: TextAlign) -> TextLayout {
+    layout_wrapped(text, font_size, align, None)
+}
+
+/// As `layout`, also breaking lines at `max_width` when given.
+pub fn layout_wrapped(text: &str, font_size: f64, align: TextAlign, max_width: Option<f64>) -> TextLayout {
     let mut guard = engine().lock().unwrap_or_else(|e| e.into_inner());
     let Engine { fonts, layouts } = &mut *guard;
     let mut builder = layouts.ranged_builder(fonts, text, 1.0, false);
@@ -86,7 +91,7 @@ pub fn layout(text: &str, font_size: f64, align: TextAlign) -> TextLayout {
         TextAlign::Right => Alignment::Right,
     };
     layout.set_alignment(alignment, AlignmentOptions::default());
-    layout.break_all_lines(None);
+    layout.break_all_lines(max_width.map(|w| w.max(1.0) as f32));
 
     let mut path = BezPath::new();
     for line in layout.lines() {

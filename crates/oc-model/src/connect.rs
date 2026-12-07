@@ -15,7 +15,7 @@ pub const STUB: f64 = 24.0;
 
 /// Shapes a line or arrow can attach to.
 pub fn can_bind(e: &Element) -> bool {
-    !e.is_deleted && (e.kind.is_box() || matches!(e.kind, Kind::Text { .. }))
+    !e.is_deleted && (e.kind.is_box() || matches!(e.kind, Kind::Text { .. } | Kind::Image { .. } | Kind::Sticky { .. }))
 }
 
 /// The shape's outline as a closed polygon in world coordinates.

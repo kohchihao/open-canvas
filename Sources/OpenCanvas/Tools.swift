@@ -12,7 +12,7 @@ enum ToolSlot: Hashable {
     static let all: [ToolSlot] = [
         .tool(.select), .tool(.rectangle), .tool(.ellipse), .tool(.diamond), .tool(.arrow), .tool(.line),
         .tool(.pen), .tool(.text),
-        .soon(name: "Sticky Note", key: "n", icon: "M4 4h16v10l-6 6H4zM14 20v-6h6"),
+        .tool(.sticky),
         .image,
         .tool(.eraser),
     ]
@@ -46,7 +46,7 @@ extension Tool {
     /// Tools menu order (the capsule's, without the ones not built yet).
     static let menuGroups: [[Tool]] = [
         [.select],
-        [.rectangle, .ellipse, .diamond, .arrow, .line, .pen, .text],
+        [.rectangle, .ellipse, .diamond, .arrow, .line, .pen, .text, .sticky],
         [.eraser],
     ]
 
@@ -60,6 +60,7 @@ extension Tool {
         case .line: "Line"
         case .pen: "Pen"
         case .text: "Text"
+        case .sticky: "Sticky Note"
         case .eraser: "Eraser"
         }
     }
@@ -75,6 +76,7 @@ extension Tool {
         case .line: "M5 19L19 5"
         case .pen: "M4 20c3-1 4-6 7-6s2 4 5 4 3-3 4-5M14 4l4 4"
         case .text: "M5 6V4h14v2M12 4v16M9 20h6"
+        case .sticky: "M4 4h16v10l-6 6H4zM14 20v-6h6"
         case .eraser: "M8 20h12M5 14l8-8 6 6-8 8H8z"
         }
     }
@@ -89,6 +91,7 @@ extension Tool {
         case .line: "l"
         case .pen: "p"
         case .text: "t"
+        case .sticky: "n"
         case .eraser: "e"
         }
     }
@@ -99,6 +102,7 @@ extension Tool {
         return switch self {
         case .select: "Select and move shapes (\(k))"
         case .text: "Add text (\(k))"
+        case .sticky: "Add a sticky note (\(k))"
         case .eraser: "Erase shapes by dragging over them (\(k))"
         default: "Draw with the \(name.lowercased()) tool (\(k))"
         }

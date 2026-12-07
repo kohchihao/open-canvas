@@ -29,12 +29,20 @@ pub struct Prim {
 #[derive(Clone, Debug, Default)]
 pub struct Built {
     pub prims: Vec<Prim>,
+    /// Prims from this index on are a sticky note's text (left out while it is being typed).
+    pub text_start: Option<usize>,
 }
 
 impl Built {
     /// Draws with `transform` (local → device) in `theme`, multiplying alpha by `alpha`.
     pub fn draw(&self, painter: &mut impl Painter, transform: vello::kurbo::Affine, theme: Theme, alpha: f32) {
-        for p in &self.prims {
+        self.draw_some(painter, transform, theme, alpha, false);
+    }
+
+    /// Draws, leaving out a sticky note's text when `without_text`.
+    pub fn draw_some(&self, painter: &mut impl Painter, transform: vello::kurbo::Affine, theme: Theme, alpha: f32, without_text: bool) {
+        let end = if without_text { self.text_start.unwrap_or(self.prims.len()) } else { self.prims.len() };
+        for p in &self.prims[..end] {
             let mut c = match p.paint {
                 Paint::Fill => theme.map(p.color),
                 Paint::Stroke(_) => theme.map_line(p.color),
@@ -82,6 +90,7 @@ pub fn build(e: &Element) -> Built {
     };
     let (w, h) = (e.width, e.height);
     let mut prims = Vec::new();
+    let mut text_start = None;
 
     match &e.kind {
         Kind::Freedraw { points, simulate_pressure } => {
@@ -109,6 +118,21 @@ pub fn build(e: &Element) -> Built {
                     prims.push(Prim { path: head, paint: Paint::Stroke(pen(sw)), color: stroke_color });
                 }
             }
+        }
+        Kind::Sticky { text, font_size } => {
+            let card = vello::kurbo::RoundedRect::from_rect(Rect::new(0.0, 0.0, w, h), geom::STICKY_RADIUS);
+            // A soft shadow: two offset, faint layers under the card.
+            for (dy, a) in [(1.0, 0x14u8), (3.0, 0x0c)] {
+                let sh = vello::kurbo::RoundedRect::from_rect(Rect::new(0.0, dy, w, h + dy), geom::STICKY_RADIUS);
+                prims.push(Prim { path: sh.to_path(0.1), paint: Paint::Fill, color: Color::from_rgba8(0, 0, 0, a) });
+            }
+            prims.push(Prim { path: card.to_path(0.1), paint: Paint::Fill, color: fill_color });
+            text_start = Some(prims.len());
+            let pad = geom::STICKY_PADDING;
+            let t = text::layout_wrapped(text, *font_size, oc_model::TextAlign::Left, Some(w - 2.0 * pad));
+            let mut path = t.path;
+            path.apply_affine(vello::kurbo::Affine::translate((pad, pad)));
+            prims.push(Prim { path, paint: Paint::Fill, color: stroke_color });
         }
         Kind::Image { .. } => {
             // Shown until the picture is decoded (or when its file is missing).
@@ -148,7 +172,7 @@ pub fn build(e: &Element) -> Built {
             }
         }
     }
-    Built { prims }
+    Built { prims, text_start }
 }
 
 fn end_point(el: &PathEl) -> Option<Point> {

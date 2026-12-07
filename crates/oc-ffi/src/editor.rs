@@ -23,6 +23,7 @@ pub enum Tool {
     Line,
     Pen,
     Text,
+    Sticky,
     Eraser,
 }
 
@@ -122,6 +123,8 @@ pub struct TextEdit {
     pub align: TextAlign,
     pub text: String,
     pub color: String,
+    /// Lines wrap at this width (sticky notes).
+    pub wrap: Option<f64>,
 }
 
 /// Text sizes offered in the inspector (Small, Medium, Large, Extra Large).
@@ -161,6 +164,8 @@ pub struct Editor {
     pub snap_bypass: bool,
     /// The group the user double-clicked into: clicks select inside it.
     entered_group: Option<String>,
+    /// A new sticky note to start typing into (the Swift side takes it after the click).
+    pub text_request: Option<String>,
 }
 
 /// Pointer tolerance and handle sizes, in view points.
@@ -215,6 +220,7 @@ impl Editor {
             snap: true,
             snap_bypass: false,
             entered_group: None,
+            text_request: None,
         }
     }
 
@@ -410,6 +416,23 @@ impl Editor {
                 let style = self.new_style();
                 let e = Element::new(kind.clone(), Rect::from_points(p, p), style, self.doc.scene.next_z());
                 self.doc.begin(&format!("Draw {}", kind.name()));
+                let id = e.id.clone();
+                self.doc.put(e);
+                self.live.insert(id.clone());
+                self.gesture = Gesture::Create { id, start: p };
+            }
+            Tool::Sticky => {
+                let p = self.grid(p);
+                let kind = Kind::Sticky { text: String::new(), font_size: geom::STICKY_FONT_SIZE };
+                let style = Style {
+                    fill: geom::STICKY_FILL.into(),
+                    fill_style: FillStyle::Solid,
+                    stroke: geom::STICKY_INK.into(),
+                    look: Look::Clean,
+                    ..self.new_style()
+                };
+                let e = Element::new(kind, Rect::from_points(p, p), style, self.doc.scene.next_z());
+                self.doc.begin("Add Sticky Note");
                 let id = e.id.clone();
                 self.doc.put(e);
                 self.live.insert(id.clone());
@@ -802,8 +825,20 @@ impl Editor {
         self.bind_hover = None;
         let zoom = self.camera.zoom;
         match std::mem::replace(&mut self.gesture, Gesture::None) {
-            Gesture::Create { id, .. } => {
-                let big = self.doc.scene.get(&id).is_some_and(|e| e.width.max(e.height) * zoom >= MIN_DRAG);
+            Gesture::Create { id, start } => {
+                let mut big = self.doc.scene.get(&id).is_some_and(|e| e.width.max(e.height) * zoom >= MIN_DRAG);
+                if let Some(mut e) = self.doc.scene.get(&id).cloned().filter(|e| matches!(e.kind, Kind::Sticky { .. })) {
+                    // A click places a 200 pt note centred on it; a small drag gets at least 80 pt.
+                    if !big {
+                        e.set_box(Rect::from_center_size(start, (200.0, 200.0)));
+                    } else {
+                        e.width = e.width.max(80.0);
+                        e.height = e.height.max(80.0);
+                    }
+                    self.doc.put(e);
+                    self.text_request = Some(id.clone());
+                    big = true;
+                }
                 if big {
                     self.commit();
                     self.set_selection(vec![id]);
@@ -1169,7 +1204,7 @@ impl Editor {
         self.doc
             .scene
             .hit(p, self.tolerance())
-            .filter(|e| matches!(e.kind, Kind::Text { .. }))
+            .filter(|e| matches!(e.kind, Kind::Text { .. } | Kind::Sticky { .. }))
             .map(|e| e.id.clone())
     }
 
@@ -1179,6 +1214,21 @@ impl Editor {
         self.cancel_gesture();
         self.end_continuous();
         let edit = match id.and_then(|id| self.doc.scene.get(&id).cloned()).filter(|e| !e.is_deleted) {
+            Some(e) if matches!(e.kind, Kind::Sticky { .. }) => {
+                let Kind::Sticky { text, font_size } = &e.kind else { return None };
+                let pad = geom::STICKY_PADDING;
+                TextEdit {
+                    id: e.id.clone(),
+                    is_new: false,
+                    anchor: Point::new(e.x + pad, e.y + pad),
+                    centered: false,
+                    font_size: *font_size,
+                    align: TextAlign::Left,
+                    text: text.clone(),
+                    color: e.style.stroke.clone(),
+                    wrap: Some((e.width - 2.0 * pad).max(1.0)),
+                }
+            }
             Some(e) => {
                 let Kind::Text { text, font_size, align } = &e.kind else { return None };
                 self.style = Style { seed: self.style.seed, ..e.style.clone() };
@@ -1191,6 +1241,7 @@ impl Editor {
                     align: *align,
                     text: text.clone(),
                     color: e.style.stroke.clone(),
+                    wrap: None,
                 }
             }
             None => {
@@ -1221,6 +1272,7 @@ impl Editor {
                     align,
                     text: String::new(),
                     color: self.style.stroke.clone(),
+                    wrap: None,
                 }
             }
         };
@@ -1237,6 +1289,24 @@ impl Editor {
         self.scene_changed = true;
         let trimmed = text_value.trim_end_matches(['\n', ' ']);
         let existing = self.doc.scene.get(&edit.id).cloned();
+        if let Some(mut e) = existing.clone().filter(|e| matches!(e.kind, Kind::Sticky { .. })) {
+            // A note keeps its card when emptied; it grows to fit its text.
+            let Kind::Sticky { text: old, font_size } = &e.kind else { unreachable!() };
+            let size = *font_size;
+            if old != trimmed {
+                let pad = geom::STICKY_PADDING;
+                let t = text::layout_wrapped(trimmed, size, TextAlign::Left, Some(e.width - 2.0 * pad));
+                e.height = e.height.max(t.height + 2.0 * pad);
+                e.kind = Kind::Sticky { text: trimmed.to_string(), font_size: size };
+                self.doc.begin("Edit Text");
+                self.doc.put(e);
+                self.follow(std::slice::from_ref(&edit.id));
+                self.commit();
+            }
+            self.tool = Tool::Select;
+            self.set_selection(vec![edit.id.clone()]);
+            return Some(edit.id);
+        }
         if trimmed.trim().is_empty() {
             if existing.is_some() {
                 self.doc.begin("Delete Text");
@@ -1343,7 +1413,9 @@ impl FontSizeExt for Element {
 pub fn alpha_overrides(ed: &Editor) -> HashMap<String, f32> {
     let mut m: HashMap<String, f32> = ed.erasing.iter().map(|id| (id.clone(), 0.3)).collect();
     if let Some(t) = &ed.text_edit {
-        m.insert(t.id.clone(), 0.0);
+        // A sticky note's card stays (its text is left out); a text is hidden while typed.
+        let sticky = ed.doc.scene.get(&t.id).is_some_and(|e| matches!(e.kind, Kind::Sticky { .. }));
+        m.insert(t.id.clone(), if sticky { 1.0 } else { 0.0 });
     }
     m
 }

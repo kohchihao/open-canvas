@@ -464,6 +464,16 @@ extension CanvasModel {
         await click(CGPoint(x: 200, y: 250))
         check(n == 6 && grouped && inner && state.selectionCount == 1 && state.undoLabel == "Ungroup",
               "Group: a click selects the whole group, a double-click one member; Ungroup splits it")
+        // Sticky note: a click places a note and opens its text at once; Escape keeps the words.
+        let notes = session.elementCount()
+        tool = .sticky
+        await click(CGPoint(x: 840, y: 250))
+        let typing = editingText
+        await type("Ship the connectors")
+        await key(53, "\u{1b}")
+        check(typing && !editingText && session.elementCount() == notes + 1 && state.title == "Sticky Note" && state.hasFill,
+              "a sticky note is placed by a click and typed into straight away")
+        perform { session.escape() }
         export(dir, "connectors")
     }
 

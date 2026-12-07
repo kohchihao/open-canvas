@@ -248,6 +248,8 @@ pub struct TextEditInfo {
     pub line_height: f64,
     pub align: Align,
     pub color: String,
+    /// Lines wrap at this width in view points (0: they don't).
+    pub wrap_width: f64,
 }
 
 #[derive(uniffi::Record, Clone, Debug)]
@@ -532,9 +534,9 @@ impl CanvasSession {
         let has_text = sel.iter().any(|e| matches!(e.kind, oc_model::Kind::Text { .. }))
             || (sel.is_empty() && ed.tool == Tool::Text);
         let has_fill = if sel.is_empty() {
-            matches!(ed.tool, Tool::Select | Tool::Rectangle | Tool::Ellipse | Tool::Diamond)
+            matches!(ed.tool, Tool::Select | Tool::Rectangle | Tool::Ellipse | Tool::Diamond | Tool::Sticky)
         } else {
-            sel.iter().any(|e| e.kind.is_box())
+            sel.iter().any(|e| e.kind.is_box() || matches!(e.kind, oc_model::Kind::Sticky { .. }))
         };
         let has_corners = if sel.is_empty() {
             matches!(ed.tool, Tool::Select | Tool::Rectangle | Tool::Diamond)
@@ -726,6 +728,11 @@ impl CanvasSession {
 
     // MARK: Text
 
+    /// A new sticky note to type into right away (taken once).
+    pub fn take_text_request(&self) -> Option<String> {
+        self.lock().ed.text_request.take()
+    }
+
     /// The text shape under a view point.
     pub fn text_at(&self, x: f64, y: f64) -> Option<String> {
         self.lock().ed.text_at(Point::new(x, y))
@@ -749,6 +756,7 @@ impl CanvasSession {
             line_height: oc_render::text::LINE_HEIGHT,
             align: edit.align.into(),
             color: edit.color,
+            wrap_width: edit.wrap.map_or(0.0, |w| w * cam.zoom),
         })
     }
 
@@ -929,6 +937,7 @@ impl CanvasSession {
         let margin = 24.0 / s.ed.camera.zoom;
         let visible = view.inverse().transform_rect_bbox(viewport).inflate(margin, margin);
         let alpha: HashMap<String, f32> = editor::alpha_overrides(&s.ed);
+        s.renderer.text_hidden = s.ed.text_edit.as_ref().map(|t| t.id.clone());
         let stats = s.renderer.draw_scene(&mut s.frame, &s.ed.doc.scene, view, visible, s.theme, &s.ed.live, &alpha);
         s.last_visible = stats.visible;
         s.draw_overlay();

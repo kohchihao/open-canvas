@@ -246,6 +246,10 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         model.inputArrived()
         model.refresh()
         updateCursor(at: p)
+        // A new sticky note: type into it at once.
+        if let id = model.session.takeTextRequest() {
+            beginText(id: id, at: p, inShape: false)
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -487,7 +491,8 @@ final class CanvasTextView: NSTextView {
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)
-        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        let wraps = info.wrapWidth > 0
+        let container = NSTextContainer(size: CGSize(width: wraps ? info.wrapWidth : .greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
         container.widthTracksTextView = false
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
@@ -495,7 +500,7 @@ final class CanvasTextView: NSTextView {
         drawsBackground = false
         isRichText = false
         allowsUndo = true
-        isHorizontallyResizable = true
+        isHorizontallyResizable = !wraps
         isVerticallyResizable = true
         textContainerInset = .zero
         focusRingType = .none
@@ -535,6 +540,7 @@ final class CanvasTextView: NSTextView {
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
         let line = info.fontSize * info.lineHeight
+        if info.wrapWidth > 0 { return CGSize(width: info.wrapWidth, height: max(ceil(used.height), line)) }
         return CGSize(width: max(ceil(used.width) + 2, info.fontSize), height: max(ceil(used.height), line))
     }
 

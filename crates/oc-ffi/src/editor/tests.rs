@@ -641,3 +641,31 @@ fn images_are_fitted_selected_and_keep_their_proportions() {
     let im = e.doc.scene.get(&id).unwrap().clone();
     assert!((im.width / im.height - 4.0 / 3.0).abs() < 1e-6, "{} × {}", im.width, im.height);
 }
+
+#[test]
+fn sticky_notes_are_placed_typed_into_and_grow_with_their_text() {
+    let mut e = ed();
+    e.set_tool(Tool::Sticky);
+    drag(&mut e, (300.0, 300.0), (300.0, 300.0), false);
+    let id = e.selection[0].clone();
+    let n = e.doc.scene.get(&id).unwrap().clone();
+    assert_eq!((n.width, n.height, n.center()), (200.0, 200.0, Point::new(300.0, 300.0)));
+    assert_eq!(n.style.fill, oc_model::geom::STICKY_FILL);
+    assert_eq!(e.text_request.take(), Some(id.clone()));
+    assert_eq!(e.tool, Tool::Select);
+    // Typing goes in at the padding, wrapping inside the card.
+    let t = e.begin_text(Some(id.clone()), Point::ZERO, false).unwrap();
+    assert_eq!(t.anchor, Point::new(n.x + 12.0, n.y + 12.0));
+    assert_eq!(t.wrap, Some(176.0));
+    assert_eq!(alpha_overrides(&e).get(&id), Some(&1.0));
+    let long = "word ".repeat(120);
+    e.commit_text(&long);
+    let n = e.doc.scene.get(&id).unwrap().clone();
+    assert!(matches!(&n.kind, Kind::Sticky { text, .. } if text.starts_with("word word")));
+    assert!(n.height > 200.0 && n.width == 200.0, "{} × {}", n.width, n.height);
+    // Emptied, the note stays; a double-click target finds it.
+    e.begin_text(Some(id.clone()), Point::ZERO, false);
+    e.commit_text("");
+    assert!(!e.doc.scene.get(&id).unwrap().is_deleted);
+    assert_eq!(e.text_at(Point::new(300.0, 300.0)), Some(id));
+}
