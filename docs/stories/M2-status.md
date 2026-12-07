@@ -1,34 +1,34 @@
-# M2 status (paused 6 Dec, usage limit)
+# M2 status (7 Dec)
+
+Run: `./build.sh --open`. Self-test (33 checks, own store, never the real library):
+`OPENCANVAS_STORE=/tmp/t.sqlite ~/Applications/OpenCanvas.app/Contents/MacOS/OpenCanvas --selftest /tmp/out`,
+then `--selftest-verify /tmp/out` on the same store. `--selftest-fullscreen` runs the checks in
+full screen (needs the display awake).
 
 ## Done
-- **Store + UniFFI** (30eafb0): migration 2 (Space icon, last canvas, archived; canvas sort,
-  pinned, archived). Create, rename, reorder, colour + icon, pin, archive/restore canvases,
-  archive Spaces (not the last), each Space reopens its last canvas. Unit-tested in oc-store.
-- **Floating sidebar** (`Library.swift`): inset 8, 248 wide, radius 18, panel glass tinted with
-  the Space colour; 44 pt top row with the traffic lights and Hide Sidebar (⌃⌘S); Space row
-  (24 pt colour square + name 15/20 bold, a menu to switch, add, rename, recolour); Search
-  Canvases field; Pinned and Canvases sections, 28 pt rows, current row highlighted; double-click
-  or context menu to rename, Pin/Unpin, Archive. Toolbar row and zoom capsule start after it;
-  Show Sidebar capsule in the row when hidden.
-- **File › New Canvas ⌘N, New Space ⇧⌘N; View › Hide/Show Sidebar ⌃⌘S, Go to Space ⌃1–9.**
-- **Space bar (basic)**: dots at the bottom of the sidebar, current one in its colour; click switches.
-- **Self-test**: Hide Sidebar takes clicks; New Canvas, rename, switch back, New Space, ⌃1 back
-  to the first Space's last canvas. Snapshot: `docs/snapshots/m2-sidebar-light.png`.
+| Story | Commit | What |
+|---|---|---|
+| Store + UniFFI | 30eafb0 | Migration 2; Spaces/canvases create, rename, reorder, colour + icon, pin, archive/restore; each Space reopens its last canvas. Unit-tested. |
+| Sidebar | aaa58bf | Floating panel per the mockup (inset 8, 248, radius 18, Space tint); Space row menu (switch, New, Rename, Colour, Icon); Search Canvases; Pinned / Canvases; rename, pin, archive. File › New Canvas ⌘N, New Space ⇧⌘N; View › Hide Sidebar ⌃⌘S, Go to Space ⌃1–9. |
+| Centring | 8cd9b8a | New canvases, Zoom to Fit, zoom buttons and 100 % use the area between the panels; an untouched canvas re-centres when a panel opens or closes. |
+| Space pager | 35c2634 | Port of OpenBoard's SpacePager / SpaceBar / theme blend (MIT, credited): two-finger swipe over the sidebar slides between Space pages with the spring and the Space colour blends; canvas switches near the end of the slide. Clicks and ⌃1–9 are instant. Space bar: four visible, current one shows its icon, drag to reorder Spaces. |
+| Space home | 296e048 | All Canvases (sidebar row, ⇧⌘H): cards with vello_cpu pictures (off the main thread, cached until the canvas changes), name, pin, last change; empty-Space state with New Canvas. |
+| Focus Mode | f570b7a | ⇧⌘F hides both panels; Show Panels capsule bottom right restores them. ⌃⌘F stays full screen. |
+| Icon picker | 45874b5 | Port of OpenBoard's IconPicker: Emoji (search, categories) and SF Symbols tabs, trash clears. |
+| Reorder + keys | 0b4a238 | Drag canvas rows to reorder (drop line); ↑ ↓ open the previous / next canvas once the list has focus. |
 
-## Not done
-- Space switching as specced: port of openboard's SpacePager / SpaceBar / SpaceTheme (four visible
-  dots with the current Space's icon, two-finger swipe with animation).
-- Space home card grid with vello_cpu thumbnails, empty-Space state.
-- Focus Mode ⇧⌘F with a Show Panels capsule.
-- IconPicker (emoji + SF Symbols); the store already keeps an icon per Space.
-- Drag to reorder canvases and Spaces in the UI (store and FFI support it).
-- Restoring archived canvases from the UI.
+## Not done / not checked
+- **Dark mode and full screen with the sidebar: not visually checked.** The display was asleep
+  for the whole session (no window captures possible; full screen cannot start). Layout code
+  handles both (no traffic-light spacer in full screen, palette colours in dark), and the click
+  checks pass windowed. To do when the screen is awake: `--selftest-fullscreen`, plus light /
+  dark / full-screen snapshots of the sidebar, Space home, Focus Mode and the icon picker.
+- No snapshots of the M2 screens beyond `m2-sidebar-light.png` (same reason).
+- Restoring archived canvases from the UI (store and FFI support it).
 
 ## Known issues
-- The canvas still spans the whole window, so a new canvas's origin sits behind the sidebar;
-  centring should use the canvas column.
-- Sidebar canvas rows are SwiftUI tap gestures, not buttons: keyboard focus/arrow-key
-  navigation in the list is missing.
-- Sidebar and selection accents follow the Space colour, but the swatch "Accent" in the
-  inspector only updates after the next state refresh.
-- Not checked in dark mode or full screen with the sidebar.
+- Arrow keys work once a canvas row was clicked; the canvas then needs a click before tool
+  keys (V, R, …) work again, as with any focused sidebar.
+- Space home pictures of the open canvas can lag a moment behind the last edit (the home view
+  flushes saves before it reads, so normally they match).
+- A swipe in the sidebar only starts over the sidebar; the canvas keeps two-finger panning.

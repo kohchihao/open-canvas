@@ -158,6 +158,12 @@ extension CanvasModel {
         func check(_ ok: Bool, _ what: String) {
             log.append("\(ok ? "PASS" : "FAIL")  \(what)")
         }
+        // `--selftest-fullscreen`: the same checks in full screen.
+        if CommandLine.arguments.contains("--selftest-fullscreen") {
+            canvasView?.window?.toggleFullScreen(nil)
+            await pause(2500)
+            check(canvasView?.window?.styleMask.contains(.fullScreen) == true && fullScreen, "running in full screen")
+        }
         // The drawing part uses M1's layout: no sidebar (it is checked at the end).
         showSidebar = false
         await pause(700)
