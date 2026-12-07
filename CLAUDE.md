@@ -3,12 +3,13 @@
 Offline, local-first Excalidraw-style whiteboard for macOS 26+ on Apple Silicon. Rust core
 (document, hand-drawn geometry, vello rendering) behind a UniFFI bridge, SwiftUI/AppKit shell.
 No Xcode project: Cargo + SwiftPM + `build.sh`. Status: M1 canvas editor done (docs/stories/M1.md, numbers in docs/RESULTS.md); M2 library
-(sidebar, Spaces, home, Focus Mode) in docs/stories/M2-status.md; backlog in docs/stories/backlog.md.
+(sidebar, Spaces, home, Focus Mode) in docs/stories/M2-status.md; connectors (binding, following, elbow arrows) in docs/stories/connectors.md; backlog in docs/stories/backlog.md.
 
 ## Layout
 
 - `crates/oc-model` — the element model (flat list + header, kinds, style, fractional z keys),
-  rstar hit-testing, undo/redo transactions with labels.
+  rstar hit-testing, undo/redo transactions with labels; `connect.rs`: connector geometry (bound ends,
+  elbow routes).
 - `crates/oc-store` — SQLite (WAL) library at `~/Library/Application Support/OpenCanvas/library.sqlite`
   (or `$OPENCANVAS_STORE`), forward-only migrations, default Space + canvas, background `Saver`.
 - `crates/oc-render` — shape geometry with a Clean and a Sketchy (`roughr`) look (`shapes.rs`), pen
@@ -16,7 +17,7 @@ No Xcode project: Cargo + SwiftPM + `build.sh`. Status: M1 canvas editor done (d
   trait shared by GPU and CPU (`painter.rs`), culled/cached scene drawing (`render.rs`), dark-mode colour
   mapping (`theme.rs`), wgpu/vello into a `CAMetalLayer` (`gpu.rs`), PNG export with `vello_cpu`.
   `examples/headless.rs` is the offscreen GPU benchmark + PNG export check.
-- `crates/oc-ffi` — `editor.rs` (+ `editor/tests.rs`): the whole editor in Rust (tools, camera, gestures,
+- `crates/oc-ffi` — `editor.rs` (+ `editor/tests.rs`, `editor/connect.rs` binding and following): the whole editor in Rust (tools, camera, gestures,
   selection, handles, clipboard, text edit state). `session.rs`: the UniFFI surface (`CanvasSession`)
   wrapping editor + renderer + store. Built as `libopencanvas_core.{a,dylib}`, plus `uniffi-bindgen`.
 - `Sources/OpenCanvas` — SwiftUI app: `CanvasView.swift` (CAMetalLayer view, input, NSTextView text

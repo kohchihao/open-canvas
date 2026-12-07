@@ -236,6 +236,8 @@ mod tests {
             Kind::Diamond,
             Kind::Line { points: vec![[0.0, 0.0], [120.0, 80.0]] },
             Kind::Arrow { points: vec![[0.0, 0.0], [120.0, 80.0]] },
+            // An elbow route.
+            Kind::Arrow { points: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 80.0], [120.0, 80.0]] },
             Kind::Freedraw { points: vec![[0.0, 0.0, 0.5], [40.0, 30.0, 0.5], [120.0, 80.0, 0.5]], simulate_pressure: true },
             Kind::Text { text: "Hello\nworld".into(), font_size: 20.0, align: TextAlign::Center },
         ];
@@ -253,6 +255,16 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn elbow_arrowhead_follows_the_last_segment() {
+        let pts = [Point::new(0.0, 0.0), Point::new(60.0, 0.0), Point::new(60.0, 80.0), Point::new(120.0, 80.0)];
+        let head = geom::arrowhead(&pts, 2.0).unwrap();
+        // Both barbs sit behind the tip on the last (horizontal) segment's side.
+        for p in head.elements().iter().filter_map(end_point) {
+            assert!(p.x <= 120.01 && p.x > 90.0, "{p:?}");
         }
     }
 

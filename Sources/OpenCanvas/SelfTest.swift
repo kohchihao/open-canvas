@@ -325,6 +325,7 @@ extension CanvasModel {
         check(abs(session.camera()[0] - (panel + (w - 2 * panel) / 2)) < 1, "a new canvas is centred between the sidebar and the inspector")
         renameCanvas(canvasId, "Second")
         check(title.canvas == "Second" && canvases.contains { $0.name == "Second" }, "renaming a canvas updates the title and the list")
+        await connectorChecks(dir, check)
         openCanvas(first)
         check(canvasId == first && session.elementCount() == shapes, "switching back shows the first canvas's shapes")
         newSpace()
@@ -380,10 +381,46 @@ extension CanvasModel {
         NSApp.terminate(nil)
     }
 
+    /// Connectors on the (empty) second canvas: bind, follow a moved shape, undo, elbow.
+    private func connectorChecks(_ dir: String, _ check: (Bool, String) -> Void) async {
+        tool = .rectangle
+        await drag(line(CGPoint(x: 200, y: 200), CGPoint(x: 320, y: 300)))
+        tool = .rectangle
+        await drag(line(CGPoint(x: 500, y: 350), CGPoint(x: 620, y: 450)))
+        tool = .arrow
+        await drag(line(CGPoint(x: 260, y: 250), CGPoint(x: 495, y: 400)))
+        let drawn = session.connectorPoints()
+        check(session.boundEnds() == 2, "an arrow drawn from one shape to near another binds both ends (\(session.boundEnds()))")
+        // Move the second shape up by its top edge: the arrow's end follows in the same step.
+        await drag(line(CGPoint(x: 560, y: 350), CGPoint(x: 560, y: 250)))
+        let moved = session.connectorPoints()
+        check(state.undoLabel == "Move" && moved.count == 4 && drawn.count == 4 && moved[3] < drawn[3] - 50,
+              "moving a shape moves the arrow bound to it (\(drawn) → \(moved), \(session.elementCount()) shapes, \(state.undoLabel ?? "-"))")
+        undo()
+        check(session.connectorPoints() == drawn, "undo puts the shape and the arrow back")
+        let cam = session.camera()
+        await click(CGPoint(x: (drawn[0] + drawn[2]) / 2 * cam[2] + cam[0], y: (drawn[1] + drawn[3]) / 2 * cam[2] + cam[1]))
+        perform { session.setArrowType(arrowType: .elbow) }
+        let elbow = session.connectorPoints()
+        let pts = stride(from: 0, to: elbow.count - 1, by: 2).map { CGPoint(x: elbow[$0], y: elbow[$0 + 1]) }
+        let square = zip(pts, pts.dropFirst()).allSatisfy { abs($0.x - $1.x) < 0.01 || abs($0.y - $1.y) < 0.01 }
+        check(state.hasArrowType && state.arrowType == .elbow && pts.count >= 3 && square && session.boundEnds() == 2,
+              "Arrow type Elbow routes the arrow at right angles, still bound (\(pts.count) points)")
+        perform { session.escape() }
+        export(dir, "connectors")
+    }
+
     func verifySelfTest(dir: String) async {
         await pause(800)
         export(dir, "reopened")
-        let line = "reopened: \(session.elementCount()) shapes, zoom \(Int(session.zoom() * 100))%\n"
+        var bound = "-"
+        if let second = canvases.first(where: { $0.name == "Second" }) {
+            let back = canvasId
+            openCanvas(second.id)
+            bound = "\(session.boundEnds())"
+            openCanvas(back)
+        }
+        let line = "reopened: \(session.elementCount()) shapes, zoom \(Int(session.zoom() * 100))%, bound ends on Second \(bound)\n"
         let path = "\(dir)/selftest.txt"
         let old = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
         try? (old + line).write(toFile: path, atomically: true, encoding: .utf8)
