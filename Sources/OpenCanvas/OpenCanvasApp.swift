@@ -111,21 +111,35 @@ struct EditorCommands: Commands {
             }
             Divider()
         }
-        CommandMenu("Debug") {
-            Button("Insert 1,000 Test Rectangles") { model.insertRandom(1_000) }
-                .keyboardShortcut("b", modifiers: [.command, .shift])
-            Button("Insert 10,000 Test Rectangles") { model.insertRandom(10_000) }
-                .keyboardShortcut("b", modifiers: [.command, .shift, .option])
-            Button("Clear Canvas") { model.clear() }
-                .keyboardShortcut("k", modifiers: [.command, .shift])
-            Divider()
-            Toggle("Show Performance HUD", isOn: Binding(get: { model.showHUD }, set: { model.showHUD = $0 }))
-                .keyboardShortcut("h", modifiers: [.command, .shift])
-            Button("Run Pan Benchmark (1k + 10k)") { model.runBenchmark(output: nil, quitWhenDone: false) }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-            Button("Log Frame Stats") { model.logStats() }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-            Button("Export PNG to /tmp/opencanvas-export.png") { model.exportPNG() }
+        // Developer tools: only with `--debug` or in a debug build, on ⌃⌥⌘ so they never take a
+        // normal shortcut. Clear Canvas has none.
+        if AppFlags.debugMenu {
+            CommandMenu("Debug") {
+                Button("Insert 1,000 Test Rectangles") { model.insertRandom(1_000) }
+                    .keyboardShortcut("b", modifiers: [.command, .option, .control])
+                Button("Insert 10,000 Test Rectangles") { model.insertRandom(10_000) }
+                    .keyboardShortcut("b", modifiers: [.command, .option, .control, .shift])
+                Button("Clear Canvas") { model.clear() }
+                Divider()
+                Toggle("Show Performance HUD", isOn: Binding(get: { model.showHUD }, set: { model.showHUD = $0 }))
+                    .keyboardShortcut("h", modifiers: [.command, .option, .control])
+                Button("Run Pan Benchmark (1k + 10k)") { model.runBenchmark(output: nil, quitWhenDone: false) }
+                    .keyboardShortcut("p", modifiers: [.command, .option, .control])
+                Button("Log Frame Stats") { model.logStats() }
+                    .keyboardShortcut("l", modifiers: [.command, .option, .control])
+                Button("Export PNG to /tmp/opencanvas-export.png") { model.exportPNG() }
+            }
         }
     }
+}
+
+enum AppFlags {
+    /// The Debug menu and performance HUD: `--debug` at launch, or a debug build.
+    static let debugMenu: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return CommandLine.arguments.contains("--debug")
+        #endif
+    }()
 }

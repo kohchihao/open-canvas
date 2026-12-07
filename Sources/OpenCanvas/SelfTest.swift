@@ -169,6 +169,27 @@ extension CanvasModel {
         await pause(700)
         let start = session.elementCount()
 
+        // Every key equivalent in the menu bar is used once (⇧⌘H once opened the HUD instead
+        // of All Canvases).
+        var seen: [String: String] = [:]
+        var clashes: [String] = []
+        func walk(_ menu: NSMenu) {
+            // (no update: the items are current once the menu bar is built)
+            for item in menu.items {
+                if let sub = item.submenu { walk(sub) }
+                guard !item.keyEquivalent.isEmpty, !item.isAlternate else { continue }
+                let mods = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift, .function])
+                var key = item.keyEquivalent
+                var m = mods
+                if key != key.lowercased() { key = key.lowercased(); m.insert(.shift) }
+                let id = "\(m.rawValue)-\(key)"
+                if let other = seen[id], other != item.title { clashes.append("\(other) / \(item.title)") } else { seen[id] = item.title }
+            }
+        }
+        if let main = NSApp.mainMenu { walk(main) }
+        check(clashes.isEmpty && seen.count > 20, "no two menu items share a shortcut (\(seen.count) shortcuts\(clashes.isEmpty ? "" : "; clashes: " + clashes.joined(separator: ", ")))")
+        check(AppFlags.debugMenu == (NSApp.mainMenu?.item(withTitle: "Debug") != nil), "the Debug menu shows only with --debug")
+
         // The toolbar row sits in the window's title area: a click there must reach the tools.
         let f = toolCapsuleFrame
         check(f.width > 0 && reachesContent(CGPoint(x: f.minX + 4 + 32 * 2.5, y: f.midY)),
