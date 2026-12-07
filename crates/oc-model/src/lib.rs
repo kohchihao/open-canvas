@@ -2,6 +2,7 @@
 
 pub mod connect;
 pub mod element;
+pub mod exchange;
 pub mod geom;
 pub mod history;
 pub mod scene;

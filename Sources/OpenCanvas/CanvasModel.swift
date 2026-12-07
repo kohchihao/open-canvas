@@ -241,7 +241,7 @@ final class CanvasModel {
         canvasView?.commitText()
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         guard let data = try? session.pngData(options: PngOptions(
-            selectionOnly: state.selectionCount > 0, scale: 2, background: true, dark: dark)) else { return }
+            selectionOnly: state.selectionCount > 0, scale: 2, background: true, dark: dark, embedScene: false)) else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setData(data, forType: .png)

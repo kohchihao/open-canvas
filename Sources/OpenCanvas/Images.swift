@@ -110,7 +110,7 @@ extension CanvasModel {
         }
     }
 
-    private func visibleCenter() -> CGPoint {
+    func visibleCenter() -> CGPoint {
         guard let v = canvasView else { return CGPoint(x: 400, y: 300) }
         let l = showSidebar && !focusMode ? Space.panelWidth + Space.panelInset : 0
         let r = showInspector && !focusMode ? Space.panelWidth + Space.panelInset : 0

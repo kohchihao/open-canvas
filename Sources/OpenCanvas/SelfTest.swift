@@ -424,8 +424,8 @@ extension CanvasModel {
               "snap to grid (on by default) puts a drawn shape on the 20 pt grid; ⌘ draws freely (\(b), \(free), \(snapToGrid))")
         // Export Selection: only the selected (free) rectangle, tight bounds + 20 pt padding, 2x,
         // transparent corners; the whole canvas is larger.
-        let sel = try? session.pngData(options: PngOptions(selectionOnly: true, scale: 2, background: false, dark: false))
-        let all = try? session.pngData(options: PngOptions(selectionOnly: false, scale: 2, background: true, dark: false))
+        let sel = try? session.pngData(options: PngOptions(selectionOnly: true, scale: 2, background: false, dark: false, embedScene: false))
+        let all = try? session.pngData(options: PngOptions(selectionOnly: false, scale: 2, background: true, dark: false, embedScene: false))
         let rep = sel.flatMap { NSBitmapImageRep(data: $0) }
         let whole = all.flatMap { NSBitmapImageRep(data: $0) }
         let w = free.count == 4 ? Int(((free[2] - free[0] + 40) * 2).rounded(.up)) : 0
@@ -440,7 +440,7 @@ extension CanvasModel {
         for x in 0..<64 { for y in 0..<32 { pic.setColor(x < 32 ? NSColor(deviceRed: 1, green: 0, blue: 0, alpha: 1) : NSColor(deviceRed: 0, green: 0, blue: 1, alpha: 1), atX: x, y: y) } }
         let before = session.elementCount()
         let added = insertImage(data: pic.representation(using: .png, properties: [:])!, at: CGPoint(x: 700, y: 560))
-        let shotData = try? session.pngData(options: PngOptions(selectionOnly: true, scale: 1, background: false, dark: false))
+        let shotData = try? session.pngData(options: PngOptions(selectionOnly: true, scale: 1, background: false, dark: false, embedScene: false))
         if let shotData { try? shotData.write(to: URL(fileURLWithPath: "\(dir)/image.png")) }
         let shot = shotData.flatMap { NSBitmapImageRep(data: $0) }
         let mid = shot.map { $0.pixelsHigh / 2 } ?? 0
@@ -479,13 +479,42 @@ extension CanvasModel {
         tool = .frame
         await drag(line(CGPoint(x: 712, y: 112), CGPoint(x: 968, y: 388)))
         let fb = session.selectionBounds()
-        let framePNG = (try? session.pngData(options: PngOptions(selectionOnly: true, scale: 2, background: true, dark: false)))
+        let framePNG = (try? session.pngData(options: PngOptions(selectionOnly: true, scale: 2, background: true, dark: false, embedScene: false)))
             .flatMap { NSBitmapImageRep(data: $0) }
         let fw = fb.count == 4 ? Int(((fb[2] - fb[0]) * 2).rounded()) : -1
         if let framePNG { try? framePNG.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/frame.png")) }
         check(session.elementCount() == shapes + 1 && state.title == "Frame" && state.isFrame && !state.canFrame
               && abs((framePNG?.pixelsWide ?? 0) - fw) <= 2 && session.framedShapes() == 1,
               "a frame drawn around a note holds it; Export Frame as PNG is the frame's area (\(framePNG?.pixelsWide ?? 0) px, want \(fw), \(session.framedShapes()) inside)")
+        perform { session.escape() }
+        // SVG: the whole canvas as well-formed SVG with the picture embedded and the frame clipped.
+        let svg = session.svgData(options: SvgOptions(selectionOnly: false, background: true, dark: false))
+        try? Data(svg.utf8).write(to: URL(fileURLWithPath: "\(dir)/canvas.svg"))
+        let xml = try? XMLDocument(xmlString: svg, options: [])
+        check(xml?.rootElement()?.name == "svg" && svg.contains("<image") && svg.contains("data:image/png;base64,")
+              && svg.contains("clip-path") && svg.components(separatedBy: "<path").count > 8,
+              "Export as SVG writes well-formed SVG with shapes, text outlines, the picture and the clipped frame (\(svg.count) bytes)")
+        // A PNG exported Editable carries its shapes: dropping it back adds them as shapes.
+        let count = session.elementCount()
+        let editable = try? session.pngData(options: PngOptions(selectionOnly: false, scale: 1, background: true, dark: false, embedScene: true))
+        let carried = editable.map { session.sceneInPng(png: $0) != nil } ?? false
+        let dropped = editable.map { insertDropped(data: $0, at: CGPoint(x: 500, y: 400)) } ?? false
+        check(carried && dropped && session.elementCount() == count * 2 && state.selectionCount == count && state.undoLabel == "Paste",
+              "a PNG exported Editable drops back in as \(session.elementCount() - count) editable shapes (want \(count))")
+        undo()
+        // .ocanvas: the canvas round-trips through a file into a new canvas, pictures included.
+        let doc = session.sceneJson(selectionOnly: false)
+        let here = canvasId
+        let imported = try? session.importScene(name: "Imported", text: doc)
+        reloadLibrary()
+        refresh()
+        loadMissingImages()
+        let importedCount = session.elementCount()
+        let pictures = session.missingImages().isEmpty
+        check(imported != nil && canvasId == imported && importedCount == count && pictures && title.canvas == "Imported",
+              "Import… opens an .ocanvas file as a new canvas with all \(importedCount) shapes and the picture (want \(count))")
+        openCanvas(here)
+        if let imported { archiveCanvas(imported) }
         perform { session.escape() }
         export(dir, "connectors")
     }

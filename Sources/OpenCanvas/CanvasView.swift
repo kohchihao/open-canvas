@@ -39,11 +39,11 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
 
     // MARK: Dropping pictures
 
-    /// Picture data on a pasteboard: image files first, then PNG or TIFF data.
+    /// Picture or scene data on a pasteboard: picture and .ocanvas files first, then PNG or TIFF data.
     static func imageData(on pb: NSPasteboard) -> [Data] {
         let opts: [NSPasteboard.ReadingOptionKey: Any] = [
             .urlReadingFileURLsOnly: true,
-            .urlReadingContentsConformToTypes: DecodedImage.types.map(\.identifier),
+            .urlReadingContentsConformToTypes: CanvasModel.droppableTypes.map(\.identifier),
         ]
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL], !urls.isEmpty {
             return urls.compactMap { try? Data(contentsOf: $0) }
@@ -57,7 +57,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     static func hasImage(on pb: NSPasteboard) -> Bool {
         let opts: [NSPasteboard.ReadingOptionKey: Any] = [
             .urlReadingFileURLsOnly: true,
-            .urlReadingContentsConformToTypes: DecodedImage.types.map(\.identifier),
+            .urlReadingContentsConformToTypes: CanvasModel.droppableTypes.map(\.identifier),
         ]
         return pb.canReadObject(forClasses: [NSURL.self], options: opts) || pb.availableType(from: [.png, .tiff]) != nil
     }
@@ -70,7 +70,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         let p = convert(sender.draggingLocation, from: nil)
         var added = false
         for (i, data) in Self.imageData(on: sender.draggingPasteboard).enumerated() {
-            added = model.insertImage(data: data, at: CGPoint(x: p.x + Double(i) * 24, y: p.y + Double(i) * 24)) || added
+            added = model.insertDropped(data: data, at: CGPoint(x: p.x + Double(i) * 24, y: p.y + Double(i) * 24)) || added
         }
         return added
     }
@@ -367,7 +367,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         if pb.changeCount != model.ownPasteboardChange || !model.state.canPaste {
             let pictures = Self.imageData(on: pb)
             if !pictures.isEmpty {
-                for data in pictures { model.insertImage(data: data) }
+                for data in pictures { model.insertDropped(data: data) }
                 return
             }
         }
@@ -378,6 +378,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
 
     @objc func duplicateSelection(_ sender: Any?) { model.perform { model.session.duplicate() } }
     @objc func copyAsPNG(_ sender: Any?) { model.copyAsPNG() }
+    @objc func copyAsSVG(_ sender: Any?) { model.copyAsSVG() }
     @objc func groupSelection(_ sender: Any?) { model.perform { model.session.group() } }
     @objc func ungroupSelection(_ sender: Any?) { model.perform { model.session.ungroup() } }
     @objc func frameSelection(_ sender: Any?) { model.perform { model.session.frameSelection() } }
@@ -409,6 +410,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
             if model.state.canFrame { add("Frame Selection", #selector(frameSelection(_:))) }
             menu.addItem(.separator())
             add("Copy as PNG", #selector(copyAsPNG(_:)))
+            add("Copy as SVG", #selector(copyAsSVG(_:)))
             add(model.state.isFrame ? "Export Frame as PNG…" : "Export Selection as PNG…", #selector(exportSelectionPNG(_:)))
         } else if model.state.shapeCount > 0 {
             if !menu.items.isEmpty { menu.addItem(.separator()) }

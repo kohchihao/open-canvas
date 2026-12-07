@@ -1038,6 +1038,15 @@ impl Editor {
         self.set_selection(ids);
     }
 
+    /// Adds copies of `elements` with their bounds centred on view point `at` (an import or a
+    /// dropped file).
+    pub fn insert_elements(&mut self, elements: Vec<Element>, at: Point, label: &str) {
+        let elements: Vec<Element> = elements.into_iter().filter(|e| !e.is_deleted).collect();
+        let Some(b) = Scene::from_elements(elements.clone()).bounds() else { return };
+        let c = self.camera.to_world(at);
+        self.insert_copies(elements, c - b.center(), label);
+    }
+
     pub fn duplicate(&mut self) {
         let mut sel: Vec<Element> = self.selected().into_iter().cloned().collect();
         sel.extend(self.frame_children(&ids(&sel)));

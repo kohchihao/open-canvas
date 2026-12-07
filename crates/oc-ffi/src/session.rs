@@ -197,6 +197,16 @@ pub struct PngOptions {
     pub background: bool,
     /// Dark-mode colours (light ink on a dark canvas).
     pub dark: bool,
+    /// Put the shapes inside the PNG so it reopens editable.
+    pub embed_scene: bool,
+}
+
+/// What an SVG export draws and how.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct SvgOptions {
+    pub selection_only: bool,
+    pub background: bool,
+    pub dark: bool,
 }
 
 /// What the inspector and menus show.
@@ -312,6 +322,35 @@ impl CanvasSession {
         let r = f(&mut s.ed);
         s.after_edit();
         r
+    }
+
+    /// What an export of the selection (or, without one, the whole canvas) draws: the shapes, a
+    /// selected frame's shapes too, and the area (a lone frame's own box, else the shapes' bounds
+    /// plus 20 pt).
+    fn export_part(&self, selection_only: bool) -> (Vec<oc_model::Element>, Rect) {
+        let s = self.lock();
+        let mut sel: Vec<oc_model::Element> = s.ed.selected().into_iter().cloned().collect();
+        if !selection_only || sel.is_empty() {
+            let all: Vec<oc_model::Element> = s.ed.doc.scene.live().cloned().collect();
+            let b = s.ed.doc.scene.bounds().unwrap_or(Rect::new(0.0, 0.0, 100.0, 100.0)).inflate(20.0, 20.0);
+            return (all, b);
+        }
+        let lone_frame = match sel.as_slice() {
+            [f] if Editor::is_frame(f) => Some(f.transform().transform_rect_bbox(f.local_rect())),
+            _ => None,
+        };
+        let ids: Vec<String> = sel.iter().map(|e| e.id.clone()).collect();
+        sel.extend(s.ed.frame_children(&ids));
+        let bounds = lone_frame.unwrap_or_else(|| {
+            Scene::from_elements(sel.clone()).bounds().unwrap_or(Rect::new(0.0, 0.0, 100.0, 100.0)).inflate(20.0, 20.0)
+        });
+        (sel, bounds)
+    }
+
+    /// `.ocanvas` JSON of `elements` with the pictures they use.
+    fn scene_file(&self, elements: Vec<oc_model::Element>) -> oc_model::exchange::SceneFile {
+        let store = self.store().ok();
+        oc_model::exchange::SceneFile::new(elements, |id| store.as_ref()?.asset(id).ok().flatten())
     }
 }
 
@@ -1059,29 +1098,80 @@ impl CanvasSession {
         self.edit(|ed| ed.select_for_menu(Point::new(x, y)));
     }
 
-    /// A PNG of the selection (or the whole canvas) with the CPU renderer.
+    /// A PNG of the selection (or the whole canvas) with the CPU renderer; with `embed_scene` the
+    /// shapes ride inside it (iTXt) so it reopens editable.
     pub fn png_data(&self, options: PngOptions) -> Result<Vec<u8>, CanvasError> {
-        let mut s = self.lock();
-        let s = &mut *s;
         let theme = if options.dark { Theme::Dark } else { Theme::Light };
-        let mut sel: Vec<oc_model::Element> = s.ed.selected().into_iter().cloned().collect();
-        // A frame brings its shapes; one frame alone exports exactly its area, clipped.
-        let lone_frame = match sel.as_slice() {
-            [f] if Editor::is_frame(f) => Some(f.transform().transform_rect_bbox(f.local_rect())),
-            _ => None,
-        };
-        let sel_ids: Vec<String> = sel.iter().map(|e| e.id.clone()).collect();
-        sel.extend(s.ed.frame_children(&sel_ids));
-        let out = if options.selection_only && !sel.is_empty() {
-            let part = Scene::from_elements(sel);
-            match lone_frame {
-                Some(r) => oc_render::export::render_png_rect(&part, &mut s.renderer, options.scale, r, theme, options.background),
-                None => oc_render::export::render_png_with(&part, &mut s.renderer, options.scale, 20.0, theme, options.background),
+        let (part, bounds) = self.export_part(options.selection_only);
+        let scene = options.embed_scene.then(|| self.scene_file(part.clone()).to_json());
+        let model = Scene::from_elements(part);
+        let mut s = self.lock();
+        let out = oc_render::export::render_png_rect(&model, &mut s.renderer, options.scale, bounds, theme, options.background)
+            .map_err(CanvasError::Export)?;
+        Ok(match scene {
+            Some(json) => oc_render::export::embed_text(&out.png, oc_model::exchange::PNG_KEYWORD, &json),
+            None => out.png,
+        })
+    }
+
+    /// An SVG of the selection (or the whole canvas): the same drawing as the PNG, text as
+    /// outlines, pictures embedded.
+    pub fn svg_data(&self, options: SvgOptions) -> String {
+        let theme = if options.dark { Theme::Dark } else { Theme::Light };
+        let (part, bounds) = self.export_part(options.selection_only);
+        let file = self.scene_file(part.clone());
+        let mut s = self.lock();
+        let mut images = HashMap::new();
+        for (id, f) in &file.files {
+            if let Some(b) = s.renderer.image(id) {
+                images.insert(oc_render::svg::SvgPainter::key(&b), format!("data:{};base64,{}", f.mime, f.data));
             }
-        } else {
-            oc_render::export::render_png_with(&s.ed.doc.scene, &mut s.renderer, options.scale, 20.0, theme, options.background)
-        };
-        Ok(out.map_err(CanvasError::Export)?.png)
+        }
+        let model = Scene::from_elements(part);
+        oc_render::svg::render_svg(&model, &mut s.renderer, bounds, theme, options.background, images)
+    }
+
+    /// The selection (or the whole canvas) as an `.ocanvas` document.
+    pub fn scene_json(&self, selection_only: bool) -> String {
+        let (part, _) = self.export_part(selection_only);
+        self.scene_file(part).to_json()
+    }
+
+    /// The `.ocanvas` document inside a PNG exported with the scene, if there is one.
+    pub fn scene_in_png(&self, png: Vec<u8>) -> Option<String> {
+        let text = oc_render::export::read_text(&png, oc_model::exchange::PNG_KEYWORD)?;
+        oc_model::exchange::SceneFile::from_json(&text).map(|_| text)
+    }
+
+    /// Opens an `.ocanvas` document as a new canvas named `name` in the current Space. Returns
+    /// the canvas id.
+    pub fn import_scene(&self, name: String, text: String) -> Result<String, CanvasError> {
+        let file = oc_model::exchange::SceneFile::from_json(&text)
+            .ok_or_else(|| CanvasError::Export("this isn’t an OpenCanvas file".into()))?;
+        let space = self.space_id()?;
+        let mut store = self.store()?;
+        for (id, mime, bytes) in file.decoded_files() {
+            store.put_asset(&id, &mime, &bytes).map_err(CanvasError::Store)?;
+        }
+        let c = store.create_canvas(&space, &name).map_err(CanvasError::Store)?;
+        store.save_elements(&c.id, &file.elements).map_err(CanvasError::Store)?;
+        drop(store);
+        self.switch_to(&c.id)?;
+        Ok(c.id)
+    }
+
+    /// Adds the shapes of an `.ocanvas` document to this canvas, centred on view point (x, y),
+    /// selected, as one undo step. Returns how many were added.
+    pub fn insert_scene(&self, text: String, x: f64, y: f64) -> Result<u64, CanvasError> {
+        let file = oc_model::exchange::SceneFile::from_json(&text)
+            .ok_or_else(|| CanvasError::Export("this isn’t an OpenCanvas file".into()))?;
+        let store = self.store()?;
+        for (id, mime, bytes) in file.decoded_files() {
+            store.put_asset(&id, &mime, &bytes).map_err(CanvasError::Store)?;
+        }
+        let n = file.elements.len() as u64;
+        self.edit(|ed| ed.insert_elements(file.elements, Point::new(x, y), "Paste"));
+        Ok(n)
     }
 
     /// Exports the canvas to a PNG with the CPU renderer, in the current theme.

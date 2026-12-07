@@ -11,6 +11,6 @@ kurbo = { workspace = true }
 serde = { workspace = true }
 uuid = { workspace = true }
 rstar = "0.14"
+serde_json = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }

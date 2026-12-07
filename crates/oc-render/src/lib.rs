@@ -14,6 +14,7 @@ pub mod painter;
 pub mod render;
 pub mod rough;
 pub mod shapes;
+pub mod svg;
 pub mod text;
 pub mod theme;
 

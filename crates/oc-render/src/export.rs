@@ -98,3 +98,108 @@ mod tests {
     }
 }
 
+
+// MARK: Text inside PNGs (the scene rides along so the picture reopens editable)
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for &b in bytes {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+/// The chunks of a PNG as (type, data).
+fn chunks(png: &[u8]) -> Option<Vec<([u8; 4], &[u8])>> {
+    if png.len() < 8 || &png[..8] != SIGNATURE {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut i = 8;
+    while i + 12 <= png.len() {
+        let len = u32::from_be_bytes(png[i..i + 4].try_into().ok()?) as usize;
+        let ty: [u8; 4] = png[i + 4..i + 8].try_into().ok()?;
+        let data = png.get(i + 8..i + 8 + len)?;
+        out.push((ty, data));
+        i += 12 + len;
+        if &ty == b"IEND" {
+            break;
+        }
+    }
+    Some(out)
+}
+
+/// `png` with an uncompressed iTXt chunk `keyword` = `text` after its header.
+pub fn embed_text(png: &[u8], keyword: &str, text: &str) -> Vec<u8> {
+    let Some(list) = chunks(png) else { return png.to_vec() };
+    let mut data = Vec::with_capacity(keyword.len() + text.len() + 5);
+    data.extend_from_slice(keyword.as_bytes());
+    // NUL, not compressed, method 0, empty language tag, empty translated keyword.
+    data.extend_from_slice(&[0, 0, 0, 0, 0]);
+    data.extend_from_slice(text.as_bytes());
+    let mut out = Vec::with_capacity(png.len() + data.len() + 12);
+    out.extend_from_slice(SIGNATURE);
+    let mut put = |ty: &[u8], d: &[u8]| {
+        out.extend_from_slice(&(d.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(ty);
+        out.extend_from_slice(d);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    };
+    for (ty, d) in list {
+        put(&ty, d);
+        if &ty == b"IHDR" {
+            put(b"iTXt", &data);
+        }
+    }
+    out
+}
+
+/// The text of the first uncompressed iTXt (or tEXt) chunk named `keyword`.
+pub fn read_text(png: &[u8], keyword: &str) -> Option<String> {
+    for (ty, d) in chunks(png)? {
+        let nul = d.iter().position(|&b| b == 0)?;
+        if &d[..nul] != keyword.as_bytes() {
+            continue;
+        }
+        let rest = &d[nul + 1..];
+        match &ty {
+            b"tEXt" => return Some(String::from_utf8_lossy(rest).into_owned()),
+            b"iTXt" if rest.len() >= 2 && rest[0] == 0 => {
+                // Skip the method byte, the language tag and the translated keyword.
+                let r = &rest[2..];
+                let a = r.iter().position(|&b| b == 0)?;
+                let r = &r[a + 1..];
+                let b = r.iter().position(|&b| b == 0)?;
+                return String::from_utf8(r[b + 1..].to_vec()).ok();
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod png_text_tests {
+    use super::*;
+
+    #[test]
+    fn text_rides_inside_a_png() {
+        let model = Model::default();
+        let mut r = Renderer::new();
+        let png = render_png(&model, &mut r, 1.0, 0.0, Theme::Light).unwrap().png;
+        let with = embed_text(&png, "application/vnd.opencanvas+json", "{\"a\":\"é\"}");
+        assert_eq!(read_text(&with, "application/vnd.opencanvas+json").as_deref(), Some("{\"a\":\"é\"}"));
+        assert!(read_text(&png, "application/vnd.opencanvas+json").is_none());
+        assert!(read_text(&with, "other").is_none());
+        // Still a PNG that decodes the same.
+        assert_eq!(chunks(&with).unwrap().len(), chunks(&png).unwrap().len() + 1);
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+}

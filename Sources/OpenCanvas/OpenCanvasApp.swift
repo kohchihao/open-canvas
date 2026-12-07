@@ -65,8 +65,17 @@ struct EditorCommands: Commands {
             Button(model.state.isFrame ? "Export Frame as PNG…" : "Export Selection as PNG…") { model.exportPNGWithPanel(selection: true) }
                 .keyboardShortcut("e", modifiers: [.command, .shift, .option])
                 .disabled(model.state.selectionCount == 0)
-            Button("Export as SVG…") {}.disabled(true)
+            Button(model.state.selectionCount > 0 ? "Export Selection as SVG…" : "Export as SVG…") {
+                model.exportSVGWithPanel(selection: model.state.selectionCount > 0)
+            }
+            .disabled(model.state.shapeCount == 0)
+            Divider()
+            Button("Export Canvas…") { model.exportCanvasFile() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
             Button("Export as Excalidraw File…") {}.disabled(true)
+            Divider()
+            Button("Import…") { model.importFile() }
+                .keyboardShortcut("o")
         }
         CommandGroup(after: .pasteboard) {
             Button("Duplicate") { model.perform { model.session.duplicate() } }
@@ -85,6 +94,9 @@ struct EditorCommands: Commands {
             Divider()
             Button(model.state.selectionCount > 0 ? "Copy Selection as PNG" : "Copy Canvas as PNG") { model.copyAsPNG() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.editingText || model.state.shapeCount == 0)
+            Button(model.state.selectionCount > 0 ? "Copy Selection as SVG" : "Copy Canvas as SVG") { model.copyAsSVG() }
+                .keyboardShortcut("c", modifiers: [.command, .option, .shift])
                 .disabled(model.editingText || model.state.shapeCount == 0)
         }
         CommandMenu("Tools") {
