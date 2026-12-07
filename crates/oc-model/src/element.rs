@@ -51,6 +51,25 @@ pub enum TextAlign {
     Right,
 }
 
+/// How a line or arrow runs between its ends: straight, or orthogonal (elbow).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArrowType {
+    #[default]
+    Straight,
+    Elbow,
+}
+
+/// One end of a line or arrow attached to a shape. `focus` is the point the end aims at, in the
+/// shape's box as fractions (0..1, so it follows moves, resizes and rotations); `gap` is the space
+/// between the end and the shape's outline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Binding {
+    pub element_id: String,
+    pub focus: [f64; 2],
+    pub gap: f64,
+}
+
 /// Colours are stored as picked in the light theme, as `#rrggbb` or `#rrggbbaa`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Style {
@@ -66,6 +85,9 @@ pub struct Style {
     /// Missing in documents saved before corners existed: those were round.
     #[serde(default)]
     pub corners: Corners,
+    /// Lines and arrows only.
+    #[serde(default)]
+    pub arrow_type: ArrowType,
     pub seed: u64,
 }
 
@@ -83,6 +105,7 @@ impl Default for Style {
             opacity: 1.0,
             look: Look::Clean,
             corners: Corners::Round,
+            arrow_type: ArrowType::Straight,
             seed: 1,
         }
     }
@@ -154,6 +177,18 @@ pub struct Element {
     pub is_deleted: bool,
     pub style: Style,
     pub kind: Kind,
+    /// Lines and arrows: the shapes their ends are attached to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_binding: Option<Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_binding: Option<Binding>,
+    /// Shapes: the lines and arrows attached to them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_elements: Vec<String>,
+    /// Elbow arrows: where the user put the middle segment, as a fraction of the way between the
+    /// two ends' stubs (kept when the shapes move).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elbow_mid: Option<f64>,
 }
 
 pub fn new_id() -> String {
@@ -196,6 +231,10 @@ impl Element {
             is_deleted: false,
             style,
             kind,
+            start_binding: None,
+            end_binding: None,
+            bound_elements: Vec::new(),
+            elbow_mid: None,
         };
         e.normalize_points();
         e
@@ -298,6 +337,28 @@ impl Element {
         self.y = r.y0;
         self.width = r.width().max(0.0);
         self.height = r.height().max(0.0);
+    }
+
+    /// Lines and arrows.
+    pub fn is_connector(&self) -> bool {
+        matches!(self.kind, Kind::Line { .. } | Kind::Arrow { .. })
+    }
+
+    /// Points of a line or arrow in world coordinates.
+    pub fn world_points(&self) -> Vec<Point> {
+        let t = self.transform();
+        self.local_points().into_iter().map(|p| t * p).collect()
+    }
+
+    /// Replaces a line's or arrow's points with world points (unrotated afterwards).
+    pub fn set_world_points(&mut self, pts: &[Point]) {
+        if let Kind::Line { points } | Kind::Arrow { points } = &mut self.kind {
+            *points = pts.iter().map(|p| [p.x, p.y]).collect();
+            self.angle = 0.0;
+            self.x = 0.0;
+            self.y = 0.0;
+            self.normalize_points();
+        }
     }
 
     /// Points of a line, arrow or drawing in the local frame.

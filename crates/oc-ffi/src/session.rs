@@ -332,6 +332,16 @@ impl State {
             Painter::fill(f, to_dev, &path, accent.with_alpha(0.08));
             Painter::stroke(f, to_dev, &path, &pen(1.0), accent.with_alpha(0.8));
         }
+        if let Some(t) = self.ed.bind_hover() {
+            // The shape a dragged line end will attach to.
+            let mut p = BezPath::new();
+            for (i, q) in oc_model::connect::outline_world(t).into_iter().enumerate() {
+                let q = cam.to_screen(q);
+                if i == 0 { p.move_to(q) } else { p.line_to(q) }
+            }
+            p.close_path();
+            Painter::stroke(f, to_dev, &p, &pen(2.0), accent);
+        }
         let selected = self.ed.selected();
         if selected.len() > 1 {
             // A thin outline around each selected shape, inside the group frame.

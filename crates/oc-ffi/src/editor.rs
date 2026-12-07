@@ -150,6 +150,8 @@ pub struct Editor {
     /// Bumped whenever selection, tool, style or the undo stack change (the Swift side polls it).
     pub ui_version: u64,
     seed: oc_render::SplitMix,
+    /// The shape a line end being drawn or dragged would attach to.
+    bind_hover: Option<String>,
 }
 
 /// Pointer tolerance and handle sizes, in view points.
@@ -196,6 +198,7 @@ impl Editor {
             continuous: false,
             ui_version: 1,
             seed: oc_render::SplitMix(oc_model::element::nonce() as u64 | 1),
+            bind_hover: None,
         }
     }
 
@@ -257,10 +260,9 @@ impl Editor {
             [] => None,
             [e] => {
                 if let Kind::Line { points } | Kind::Arrow { points } = &e.kind {
-                    if points.len() == 2 {
-                        let t = e.transform();
-                        let p = e.local_points();
-                        return Some(Frame::Line { start: t * p[0], end: t * p[1] });
+                    if points.len() == 2 || (points.len() > 2 && e.style.arrow_type == oc_model::ArrowType::Elbow) {
+                        let p = e.world_points();
+                        return Some(Frame::Line { start: p[0], end: p[p.len() - 1] });
                     }
                 }
                 let pad = FRAME_PAD / self.camera.zoom;
@@ -380,9 +382,11 @@ impl Editor {
                 let pts = vec![[p.x, p.y], [p.x, p.y]];
                 let kind = if self.tool == Tool::Arrow { Kind::Arrow { points: pts } } else { Kind::Line { points: pts } };
                 let style = Style { fill_style: FillStyle::None, ..self.new_style() };
-                let e = Element::new(kind.clone(), Rect::ZERO, style, self.doc.scene.next_z());
+                let mut e = Element::new(kind.clone(), Rect::ZERO, style, self.doc.scene.next_z());
                 self.doc.begin(&format!("Draw {}", kind.name()));
                 let id = e.id.clone();
+                let target = self.bind_candidate(p, &id, None);
+                self.bind_end_at(&mut e, false, p, target);
                 self.doc.put(e);
                 self.live.insert(id.clone());
                 self.gesture = Gesture::Create { id, start: p };
@@ -504,6 +508,11 @@ impl Editor {
                             e.x = 0.0;
                             e.y = 0.0;
                             e.normalize_points();
+                            let other = e.start_binding.as_ref().map(|b| b.element_id.clone());
+                            let target = self.bind_candidate(end, &id, other.as_deref());
+                            self.bind_hover = target.clone();
+                            self.bind_end_at(&mut e, true, end, target);
+                            self.route(&mut e);
                         }
                         _ => {
                             let mut end = p;
@@ -586,9 +595,8 @@ impl Editor {
                 Gesture::Rotate { center, start_angle, originals }
             }
             Gesture::Endpoint { end, original } => {
-                let t = original.transform();
-                let pts = original.local_points();
-                let (mut a, mut b) = (t * pts[0], t * pts[pts.len() - 1]);
+                let pts = original.world_points();
+                let (mut a, mut b) = (pts[0], pts[pts.len() - 1]);
                 let fixed = if end { a } else { b };
                 let mut q = p;
                 if shift {
@@ -600,14 +608,15 @@ impl Editor {
                 } else {
                     a = q;
                 }
-                let mut e = original.clone();
-                if let Kind::Line { points } | Kind::Arrow { points } = &mut e.kind {
-                    *points = vec![[a.x, a.y], [b.x, b.y]];
-                }
-                e.angle = 0.0;
-                e.x = 0.0;
-                e.y = 0.0;
-                e.normalize_points();
+                // Start from the line as it is now (its bindings may have changed in this drag).
+                let mut e = self.doc.scene.get(&original.id).cloned().unwrap_or_else(|| original.clone());
+                e.set_world_points(&[a, b]);
+                let other = if end { &e.start_binding } else { &e.end_binding };
+                let other = other.as_ref().map(|b| b.element_id.clone());
+                let target = self.bind_candidate(q, &e.id, other.as_deref());
+                self.bind_hover = target.clone();
+                self.bind_end_at(&mut e, end, q, target);
+                self.route(&mut e);
                 self.doc.put(e);
                 Gesture::Endpoint { end, original }
             }
@@ -703,6 +712,7 @@ impl Editor {
 
     pub fn pointer_up(&mut self, screen: Point, shift: bool, pressure: f64) {
         self.pointer_drag(screen, shift, pressure);
+        self.bind_hover = None;
         let zoom = self.camera.zoom;
         match std::mem::replace(&mut self.gesture, Gesture::None) {
             Gesture::Create { id, .. } => {
@@ -761,6 +771,7 @@ impl Editor {
 
     /// Abandons the current gesture and restores what it changed.
     pub fn cancel_gesture(&mut self) {
+        self.bind_hover = None;
         match std::mem::replace(&mut self.gesture, Gesture::None) {
             Gesture::None | Gesture::Marquee { .. } => {}
             Gesture::Erase { .. } => self.erasing.clear(),
@@ -1174,5 +1185,8 @@ pub fn alpha_overrides(ed: &Editor) -> HashMap<String, f32> {
     m
 }
 
+mod connect;
 #[cfg(test)]
 mod tests;
+
+pub use connect::BIND_DISTANCE;

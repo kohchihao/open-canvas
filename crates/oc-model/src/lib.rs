@@ -1,12 +1,13 @@
 //! OpenCanvas scene model: what a canvas is, independent of drawing and storage.
 
+pub mod connect;
 pub mod element;
 pub mod geom;
 pub mod history;
 pub mod scene;
 pub mod zindex;
 
-pub use element::{Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign};
+pub use element::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign};
 pub use history::{Change, Document, Transaction};
 pub use kurbo;
 pub use scene::Scene;

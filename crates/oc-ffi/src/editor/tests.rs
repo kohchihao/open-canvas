@@ -294,3 +294,67 @@ fn fit_uses_the_visible_area_beside_the_panels() {
     e.fit(view);
     assert_eq!(e.camera.pan, oc_model::kurbo::Vec2::new(640.0, 400.0), "empty canvas: origin in the middle of the visible area");
 }
+
+fn arrow(e: &mut Editor, from: (f64, f64), to: (f64, f64)) -> String {
+    e.set_tool(Tool::Arrow);
+    drag(e, from, to, false);
+    e.selection[0].clone()
+}
+
+fn ends(e: &Editor, id: &str) -> (Point, Point) {
+    let p = e.doc.scene.get(id).unwrap().world_points();
+    (p[0], p[p.len() - 1])
+}
+
+#[test]
+fn drawing_an_arrow_between_shapes_binds_both_ends() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let b = rect(&mut e, 300.0, 0.0, 100.0, 100.0);
+    // From inside the first shape to just short of the second (within 8 pt).
+    let id = arrow(&mut e, (50.0, 50.0), (294.0, 50.0));
+    let l = e.doc.scene.get(&id).unwrap().clone();
+    assert_eq!(l.start_binding.as_ref().unwrap().element_id, a);
+    assert_eq!(l.end_binding.as_ref().unwrap().element_id, b);
+    assert_eq!(e.doc.scene.get(&a).unwrap().bound_elements, vec![id.clone()]);
+    assert_eq!(e.doc.scene.get(&b).unwrap().bound_elements, vec![id.clone()]);
+    // The ends sit on the outlines, the gap away.
+    let (s, t) = ends(&e, &id);
+    assert!((s.x - 104.0).abs() < 0.5 && (s.y - 50.0).abs() < 0.5, "{s:?}");
+    assert!((t.x - 296.0).abs() < 0.5 && (t.y - 50.0).abs() < 0.5, "{t:?}");
+    assert!(e.bind_hover().is_none());
+    // One undo step removes the arrow and its listing on the shapes.
+    e.undo();
+    assert!(e.doc.scene.get(&a).unwrap().bound_elements.is_empty());
+}
+
+#[test]
+fn far_from_shapes_an_arrow_stays_free() {
+    let mut e = ed();
+    rect(&mut e, 0.0, 0.0, 100.0, 100.0);
+    let id = arrow(&mut e, (150.0, 50.0), (250.0, 50.0));
+    let l = e.doc.scene.get(&id).unwrap();
+    assert!(l.start_binding.is_none() && l.end_binding.is_none());
+}
+
+#[test]
+fn dragging_an_end_onto_a_shape_binds_and_away_unbinds() {
+    let mut e = ed();
+    let b = rect(&mut e, 300.0, 0.0, 100.0, 100.0);
+    let id = arrow(&mut e, (0.0, 50.0), (200.0, 50.0));
+    // Drag the end handle onto the shape: it highlights while dragging, binds on release.
+    e.pointer_down(Point::new(200.0, 50.0), false, 0.5, false);
+    e.pointer_drag(Point::new(340.0, 60.0), false, 0.5);
+    assert_eq!(e.bind_hover().map(|s| s.id.clone()), Some(b.clone()));
+    e.pointer_up(Point::new(340.0, 60.0), false, 0.5);
+    assert_eq!(e.doc.scene.get(&id).unwrap().end_binding.as_ref().unwrap().element_id, b);
+    assert_eq!(e.doc.scene.get(&b).unwrap().bound_elements, vec![id.clone()]);
+    let (_, t) = ends(&e, &id);
+    assert!((t.x - 296.0).abs() < 1.0, "{t:?}");
+    // And away again.
+    e.pointer_down(t, false, 0.5, false);
+    e.pointer_up(Point::new(200.0, 200.0), false, 0.5);
+    assert!(e.doc.scene.get(&id).unwrap().end_binding.is_none());
+    assert!(e.doc.scene.get(&b).unwrap().bound_elements.is_empty());
+    assert_eq!(ends(&e, &id).1, Point::new(200.0, 200.0));
+}

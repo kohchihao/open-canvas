@@ -1,0 +1,218 @@
+//! Connectors in the editor: binding line and arrow ends to shapes, keeping the shapes'
+//! `bound_elements` in step, and re-routing bound lines when their shapes change.
+//!
+//! The geometry lives in `oc_model::connect`; this decides when to use it. Every change goes
+//! through the open document transaction, so it undoes with the gesture that caused it.
+
+use std::collections::HashSet;
+
+use oc_model::connect::{self, ElbowEnd};
+use oc_model::kurbo::Point;
+use oc_model::{ArrowType, Binding, Element};
+
+use super::Editor;
+
+/// How close (in view points) an end must come to a shape to attach to it.
+pub const BIND_DISTANCE: f64 = 8.0;
+
+impl Editor {
+    /// The shape a line end dragged to `world` would attach to (not the line itself, nor `other`,
+    /// the shape its other end is on).
+    pub(super) fn bind_candidate(&self, world: Point, line: &str, other: Option<&str>) -> Option<String> {
+        let tol = BIND_DISTANCE / self.camera.zoom;
+        connect::bind_target(&self.doc.scene, world, tol, line)
+            .filter(|t| Some(t.id.as_str()) != other)
+            .map(|t| t.id.clone())
+    }
+
+    /// Sets (or clears) one end's binding on `line` (not yet put) and updates the
+    /// `bound_elements` of the shapes it leaves and joins.
+    pub(super) fn set_end(&mut self, line: &mut Element, end: bool, binding: Option<Binding>) {
+        let slot = if end { &mut line.end_binding } else { &mut line.start_binding };
+        let old = slot.as_ref().map(|b| b.element_id.clone());
+        let new = binding.as_ref().map(|b| b.element_id.clone());
+        *slot = binding;
+        if old == new {
+            return;
+        }
+        let other = if end { &line.start_binding } else { &line.end_binding };
+        let other = other.as_ref().map(|b| b.element_id.clone());
+        if let Some(old) = old {
+            // Still bound there by the other end: keep it listed.
+            if other.as_deref() != Some(old.as_str()) {
+                self.unlist(&old, &line.id);
+            }
+        }
+        if let Some(new) = new {
+            if let Some(mut s) = self.doc.scene.get(&new).cloned() {
+                if !s.bound_elements.contains(&line.id) {
+                    s.bound_elements.push(line.id.clone());
+                    self.doc.put(s);
+                }
+            }
+        }
+    }
+
+    fn unlist(&mut self, shape: &str, line: &str) {
+        if let Some(mut s) = self.doc.scene.get(shape).cloned() {
+            if s.bound_elements.iter().any(|x| x == line) {
+                s.bound_elements.retain(|x| x != line);
+                self.doc.put(s);
+            }
+        }
+    }
+
+    /// Binds the end of `line` at `world` to `target` (or unbinds it when `None`).
+    pub(super) fn bind_end_at(&mut self, line: &mut Element, end: bool, world: Point, target: Option<String>) {
+        let binding = target.and_then(|id| {
+            let t = self.doc.scene.get(&id)?;
+            Some(Binding { element_id: id, focus: connect::focus_of(t, world), gap: connect::GAP })
+        });
+        self.set_end(line, end, binding);
+    }
+
+    fn target(&self, b: &Option<Binding>) -> Option<&Element> {
+        let b = b.as_ref()?;
+        self.doc.scene.get(&b.element_id).filter(|e| connect::can_bind(e))
+    }
+
+    /// Puts the line's bound ends on their shapes (and lays out an elbow route). Free ends stay.
+    pub(super) fn route(&self, line: &mut Element) {
+        if !line.is_connector() {
+            return;
+        }
+        let pts = line.world_points();
+        if pts.len() < 2 {
+            return;
+        }
+        let (s_free, e_free) = (pts[0], pts[pts.len() - 1]);
+        let st = self.target(&line.start_binding);
+        let et = self.target(&line.end_binding);
+        if st.is_none() && et.is_none() && line.style.arrow_type == ArrowType::Straight {
+            return;
+        }
+        // Where each end aims: the bound point inside its shape, else the free end itself.
+        let s_ref = match (st, &line.start_binding) {
+            (Some(t), Some(b)) => connect::focus_point(t, b.focus),
+            _ => s_free,
+        };
+        let e_ref = match (et, &line.end_binding) {
+            (Some(t), Some(b)) => connect::focus_point(t, b.focus),
+            _ => e_free,
+        };
+        let new = match line.style.arrow_type {
+            ArrowType::Straight => {
+                let mut p = pts.clone();
+                let n = p.len();
+                let s_toward = if n > 2 { pts[1] } else { e_ref };
+                let e_toward = if n > 2 { pts[n - 2] } else { s_ref };
+                if let (Some(t), Some(b)) = (st, &line.start_binding) {
+                    p[0] = connect::edge_point(t, s_toward, s_ref, b.gap);
+                }
+                if let (Some(t), Some(b)) = (et, &line.end_binding) {
+                    p[n - 1] = connect::edge_point(t, e_toward, e_ref, b.gap);
+                }
+                p
+            }
+            ArrowType::Elbow => {
+                let end = |t: Option<&Element>, b: &Option<Binding>, free: Point, other: Point| match (t, b) {
+                    (Some(t), Some(b)) => {
+                        let bbox = t.transform().transform_rect_bbox(t.local_rect());
+                        let side = connect::facing_side(bbox, other);
+                        let at = connect::focus_point(t, b.focus);
+                        ElbowEnd { point: connect::side_point(bbox, side, at, b.gap), dir: side.dir(), bbox: Some(bbox) }
+                    }
+                    _ => ElbowEnd { point: free, dir: connect::axis_dir(other - free), bbox: None },
+                };
+                let s = end(st, &line.start_binding, s_free, e_ref);
+                let e = end(et, &line.end_binding, e_free, s_ref);
+                connect::elbow(s, e, line.elbow_mid).points
+            }
+        };
+        line.set_world_points(&new);
+    }
+
+    /// Re-routes `line` and puts it, drawing it live while a gesture runs.
+    fn put_routed(&mut self, mut line: Element) {
+        self.route(&mut line);
+        if self.is_dragging() && self.live.insert(line.id.clone()) {
+            self.scene_changed = true;
+        }
+        self.doc.put(line);
+    }
+
+    /// After the shapes in `moved` changed in the open transaction: lines bound to them follow,
+    /// and a moved line lets go of shapes that stayed where they were.
+    pub(super) fn follow(&mut self, moved: &[String]) {
+        let set: HashSet<&str> = moved.iter().map(|s| s.as_str()).collect();
+        let mut lines: Vec<String> = Vec::new();
+        for id in moved {
+            let Some(e) = self.doc.scene.get(id) else { continue };
+            if e.is_connector() {
+                lines.push(id.clone());
+            }
+            lines.extend(e.bound_elements.iter().cloned());
+        }
+        let mut seen = HashSet::new();
+        lines.retain(|id| seen.insert(id.clone()));
+        for id in lines {
+            let Some(mut line) = self.doc.scene.get(&id).cloned() else { continue };
+            if line.is_deleted || !line.is_connector() {
+                continue;
+            }
+            if set.contains(id.as_str()) {
+                for end in [false, true] {
+                    let b = if end { &line.end_binding } else { &line.start_binding };
+                    if b.as_ref().is_some_and(|b| !set.contains(b.element_id.as_str())) {
+                        self.set_end(&mut line, end, None);
+                    }
+                }
+            }
+            self.put_routed(line);
+        }
+    }
+
+    /// Before shapes in `ids` are deleted: lines bound to them let go (keeping where they are),
+    /// and deleted lines leave their shapes' lists.
+    pub(super) fn unbind_deleted(&mut self, ids: &[String]) {
+        let set: HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
+        for id in ids {
+            let Some(e) = self.doc.scene.get(id).cloned() else { continue };
+            for line_id in &e.bound_elements {
+                if set.contains(line_id.as_str()) {
+                    continue;
+                }
+                let Some(mut line) = self.doc.scene.get(line_id).cloned() else { continue };
+                for end in [false, true] {
+                    let b = if end { &line.end_binding } else { &line.start_binding };
+                    if b.as_ref().is_some_and(|b| b.element_id == *id) {
+                        if end { line.end_binding = None } else { line.start_binding = None }
+                    }
+                }
+                self.doc.put(line);
+            }
+            if e.is_connector() {
+                for b in [&e.start_binding, &e.end_binding].into_iter().flatten() {
+                    if !set.contains(b.element_id.as_str()) {
+                        self.unlist(&b.element_id, id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Copies keep their bindings only to shapes copied with them.
+    pub(super) fn remap_bindings(copies: &mut [Element], map: &std::collections::HashMap<String, String>) {
+        for c in copies {
+            for b in [&mut c.start_binding, &mut c.end_binding] {
+                *b = b.take().and_then(|x| Some(Binding { element_id: map.get(&x.element_id)?.clone(), ..x }));
+            }
+            c.bound_elements = c.bound_elements.iter().filter_map(|id| map.get(id).cloned()).collect();
+        }
+    }
+
+    /// The shape a line end being dragged would attach to (drawn highlighted).
+    pub fn bind_hover(&self) -> Option<&Element> {
+        self.bind_hover.as_ref().and_then(|id| self.doc.scene.get(id))
+    }
+}
