@@ -569,6 +569,19 @@ extension CanvasModel {
             refresh()
             bound = "\(session.boundEnds()), images to decode \(missing) → \(session.missingImages().count)"
             openCanvas(back)
+            // The All Canvases card shows the picture itself (red and blue), not a grey box.
+            var red = false
+            if let card = await thumbnail(second, dark: false), let tiff = card.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff) {
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/card-second.png"))
+                for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+                    for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                        if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                           c.redComponent > 0.9, c.greenComponent < 0.2, c.blueComponent < 0.2 { red = true }
+                    }
+                }
+            }
+            bound += ", card shows the picture \(red)"
         }
         let line = "reopened: \(session.elementCount()) shapes, zoom \(Int(session.zoom() * 100))%, bound ends on Second \(bound)\n"
         let path = "\(dir)/selftest.txt"

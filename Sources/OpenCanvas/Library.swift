@@ -48,7 +48,12 @@ extension CanvasModel {
         if let t = thumbnails[c.id], t.stamp == stamp { return t.image }
         let id = c.id
         let data = await Task.detached(priority: .userInitiated) {
-            try? canvasThumbnail(canvasId: id, width: 480, height: 300, dark: dark)
+            // The card is small: pictures decoded at up to 512 px are plenty.
+            let pictures = ((try? canvasImageFiles(canvasId: id)) ?? []).compactMap { fileId -> CardPicture? in
+                guard let bytes = libraryImageFile(fileId: fileId), let img = DecodedImage(data: bytes, maxPixels: 512) else { return nil }
+                return CardPicture(fileId: fileId, rgba: img.rgba, width: UInt32(img.pixelWidth), height: UInt32(img.pixelHeight))
+            }
+            return try? canvasThumbnail(canvasId: id, width: 480, height: 300, dark: dark, pictures: pictures)
         }.value
         guard let data, let image = NSImage(data: data) else { return nil }
         image.size = NSSize(width: 240, height: 150)

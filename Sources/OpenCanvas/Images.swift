@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// A picture decoded with ImageIO (PNG, JPEG, HEIC, TIFF, GIF, …) for the Rust core: its
 /// original bytes (stored once per library by SHA-256), premultiplied RGBA8 pixels, and its size in points.
-struct DecodedImage {
+nonisolated struct DecodedImage: Sendable {
     let fileId: String
     let mime: String
     let bytes: Data
@@ -19,7 +19,8 @@ struct DecodedImage {
     /// Image types the canvas accepts.
     static let types: [UTType] = [.png, .jpeg, .heic, .heif, .tiff, .gif, .bmp, .webP]
 
-    init?(data: Data) {
+    /// `maxPixels`: the long side's limit (4096 for the canvas, less for card pictures).
+    init?(data: Data, maxPixels: Double = 4096) {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(src) as String?,
               let image = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
@@ -27,7 +28,7 @@ struct DecodedImage {
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] ?? [:]
         // EXIF orientation: draw upright.
         let orientation = (props[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init) ?? .up
-        guard let rgba = Self.pixels(image, orientation) else { return nil }
+        guard let rgba = Self.pixels(image, orientation, maxPixels) else { return nil }
         let dpi = (props[kCGImagePropertyDPIWidth] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? 72
         self.fileId = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         self.mime = UTType(type)?.preferredMIMEType ?? "application/octet-stream"
@@ -38,16 +39,16 @@ struct DecodedImage {
         self.size = CGSize(width: Double(rgba.width) * 72 / dpi, height: Double(rgba.height) * 72 / dpi)
     }
 
-    /// Premultiplied RGBA8 in sRGB, turned upright, at most 4096 px on the long side. Rows run
+    /// Premultiplied RGBA8 in sRGB, turned upright, at most `maxPixels` on the long side. Rows run
     /// top first (a bitmap context's memory order), as the core expects.
-    private static func pixels(_ image: CGImage, _ o: CGImagePropertyOrientation) -> (data: Data, width: Int, height: Int)? {
+    private static func pixels(_ image: CGImage, _ o: CGImagePropertyOrientation, _ maxPixels: Double) -> (data: Data, width: Int, height: Int)? {
         var upright = image
         if o != .up {
             let ci = CIImage(cgImage: image).oriented(o)
             guard let cg = CIContext().createCGImage(ci, from: ci.extent) else { return nil }
             upright = cg
         }
-        let scale = min(1, 4096 / Double(max(upright.width, upright.height)))
+        let scale = min(1, maxPixels / Double(max(upright.width, upright.height)))
         let w = max(1, Int(Double(upright.width) * scale))
         let h = max(1, Int(Double(upright.height) * scale))
         var data = Data(count: w * h * 4)
