@@ -42,6 +42,13 @@ final class CanvasModel {
     var showGrid = true {
         didSet { session.setShowGrid(on: showGrid) }
     }
+    /// Snap to the grid: an app-wide preference, on by default.
+    var snapToGrid = UserDefaults.standard.object(forKey: "snapToGrid") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(snapToGrid, forKey: "snapToGrid")
+            session.setSnap(on: snapToGrid)
+        }
+    }
     var showHUD = false
     var hud = HUDText()
     var adapter = "?"
@@ -89,6 +96,7 @@ final class CanvasModel {
         self.state = session.state()
         self.title = session.title()
         self.zoom = session.zoom()
+        session.setSnap(on: snapToGrid)
         reloadLibrary()
         updateInsets()
     }

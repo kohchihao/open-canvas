@@ -165,6 +165,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         default:
             break
         }
+        model.session.setSnapBypass(on: event.modifierFlags.contains(.command))
         model.session.pointerDown(
             x: p.x, y: p.y, shift: shift, pressure: event.pressure, hasPressure: hasPressure(event),
             timestamp: event.timestamp)
@@ -180,6 +181,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
             model.inputArrived()
             return
         }
+        model.session.setSnapBypass(on: event.modifierFlags.contains(.command))
         model.session.pointerDrag(
             x: p.x, y: p.y, shift: event.modifierFlags.contains(.shift), pressure: event.pressure,
             timestamp: event.timestamp)
@@ -193,6 +195,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
             updateCursor(at: p)
             return
         }
+        model.session.setSnapBypass(on: event.modifierFlags.contains(.command))
         model.session.pointerUp(
             x: p.x, y: p.y, shift: event.modifierFlags.contains(.shift), pressure: event.pressure,
             timestamp: event.timestamp)

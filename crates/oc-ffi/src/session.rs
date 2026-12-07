@@ -756,6 +756,16 @@ impl CanvasSession {
         }
     }
 
+    /// Snap to the grid (the app's preference).
+    pub fn set_snap(&self, on: bool) {
+        self.lock().ed.snap = on;
+    }
+
+    /// ⌘ is held: drags ignore the grid until it is released.
+    pub fn set_snap_bypass(&self, on: bool) {
+        self.lock().ed.snap_bypass = on;
+    }
+
     pub fn set_show_grid(&self, on: bool) {
         let mut s = self.lock();
         s.show_grid = on;
@@ -846,6 +856,17 @@ impl CanvasSession {
     pub fn bound_ends(&self) -> u64 {
         let s = self.lock();
         s.ed.doc.scene.live().filter(|e| e.is_connector()).map(|e| e.start_binding.is_some() as u64 + e.end_binding.is_some() as u64).sum()
+    }
+
+    /// World bounds (x0, y0, x1, y1) of the selection, empty without one (self-test).
+    pub fn selection_bounds(&self) -> Vec<f64> {
+        let s = self.lock();
+        s.ed.selected()
+            .iter()
+            .map(|e| e.transform().transform_rect_bbox(e.local_rect()))
+            .reduce(|a, b| a.union(b))
+            .map(|r| vec![r.x0, r.y0, r.x1, r.y1])
+            .unwrap_or_default()
     }
 
     /// World points (x, y, x, y, …) of the topmost line or arrow (self-test).

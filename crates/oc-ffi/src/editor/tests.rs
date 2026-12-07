@@ -1,7 +1,10 @@
 use super::*;
 
+/// An editor without grid snapping (most tests place shapes off the grid).
 fn ed() -> Editor {
-    Editor::new(Scene::default())
+    let mut e = Editor::new(Scene::default());
+    e.snap = false;
+    e
 }
 
 fn drag(e: &mut Editor, from: (f64, f64), to: (f64, f64), shift: bool) {
@@ -512,4 +515,43 @@ fn clicking_an_elbow_segment_selects_the_arrow() {
     e.pointer_down(m, false, 0.5, false);
     e.pointer_up(m, false, 0.5);
     assert_eq!(e.selection, vec![id]);
+}
+
+#[test]
+fn snapping_puts_drawn_moved_and_resized_shapes_on_the_grid() {
+    let mut e = Editor::new(Scene::default());
+    assert!(e.snap, "on by default");
+    let id = rect(&mut e, 13.0, 27.0, 95.0, 49.0);
+    let r = e.doc.scene.get(&id).unwrap().clone();
+    assert_eq!((r.x, r.y, r.width, r.height), (20.0, 20.0, 80.0, 60.0));
+    // Move by an odd amount: the top-left lands on the grid.
+    drag(&mut e, (20.0, 35.0), (53.0, 46.0), false);
+    let r = e.doc.scene.get(&id).unwrap().clone();
+    assert_eq!((r.x, r.y), (60.0, 40.0));
+    // Resize from the east edge.
+    e.pointer_down(Point::new(144.0, 70.0), false, 0.5, false);
+    e.pointer_up(Point::new(187.0, 70.0), false, 0.5);
+    assert_eq!(e.doc.undo_label(), Some("Resize"));
+    let r = e.doc.scene.get(&id).unwrap().clone();
+    assert_eq!(r.x + r.width, 180.0);
+    // Lines snap their ends; pen strokes keep their points.
+    e.set_tool(Tool::Line);
+    drag(&mut e, (301.0, 302.0), (389.0, 411.0), false);
+    let (s, t) = ends(&e, &e.selection[0].clone());
+    assert_eq!((s, t), (Point::new(300.0, 300.0), Point::new(380.0, 420.0)));
+    e.set_tool(Tool::Pen);
+    drag(&mut e, (501.0, 503.0), (557.0, 529.0), false);
+    let p = e.doc.scene.get(&e.selection.first().cloned().unwrap_or_default()).map(|x| x.world_points());
+    let _ = p;
+    let pen = e.doc.scene.live().find(|x| matches!(x.kind, Kind::Freedraw { .. })).unwrap();
+    assert!((pen.x - 501.0).abs() < 1e-6, "pen keeps its first point {}", pen.x);
+}
+
+#[test]
+fn command_drag_ignores_the_grid() {
+    let mut e = Editor::new(Scene::default());
+    e.snap_bypass = true;
+    let id = rect(&mut e, 13.0, 27.0, 95.0, 49.0);
+    let r = e.doc.scene.get(&id).unwrap();
+    assert_eq!((r.x, r.y), (13.0, 27.0));
 }

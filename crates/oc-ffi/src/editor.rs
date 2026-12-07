@@ -155,6 +155,10 @@ pub struct Editor {
     seed: oc_render::SplitMix,
     /// The shape a line end being drawn or dragged would attach to.
     bind_hover: Option<String>,
+    /// Snap to the grid (a preference, on by default).
+    pub snap: bool,
+    /// ⌘ is held: this drag ignores the grid.
+    pub snap_bypass: bool,
 }
 
 /// Pointer tolerance and handle sizes, in view points.
@@ -206,11 +210,27 @@ impl Editor {
             ui_version: 1,
             seed: oc_render::SplitMix(oc_model::element::nonce() as u64 | 1),
             bind_hover: None,
+            snap: true,
+            snap_bypass: false,
         }
     }
 
     fn touch_ui(&mut self) {
         self.ui_version += 1;
+    }
+
+    fn snapping(&self) -> bool {
+        self.snap && !self.snap_bypass
+    }
+
+    /// `p` on the nearest grid point when snapping.
+    fn grid(&self, p: Point) -> Point {
+        if self.snapping() {
+            let g = oc_render::theme::GRID;
+            Point::new((p.x / g).round() * g, (p.y / g).round() * g)
+        } else {
+            p
+        }
     }
 
     fn tolerance(&self) -> f64 {
@@ -378,6 +398,7 @@ impl Editor {
         match self.tool {
             Tool::Select => self.select_down(screen, p, shift),
             Tool::Rectangle | Tool::Ellipse | Tool::Diamond => {
+                let p = self.grid(p);
                 let kind = match self.tool {
                     Tool::Rectangle => Kind::Rectangle,
                     Tool::Ellipse => Kind::Ellipse,
@@ -392,13 +413,15 @@ impl Editor {
                 self.gesture = Gesture::Create { id, start: p };
             }
             Tool::Arrow | Tool::Line => {
+                let raw = p;
+                let target = self.bind_candidate(raw, "", None);
+                let p = if target.is_some() { raw } else { self.grid(raw) };
                 let pts = vec![[p.x, p.y], [p.x, p.y]];
                 let kind = if self.tool == Tool::Arrow { Kind::Arrow { points: pts } } else { Kind::Line { points: pts } };
                 let style = Style { fill_style: FillStyle::None, ..self.new_style() };
                 let mut e = Element::new(kind.clone(), Rect::ZERO, style, self.doc.scene.next_z());
                 self.doc.begin(&format!("Draw {}", kind.name()));
                 let id = e.id.clone();
-                let target = self.bind_candidate(p, &id, None);
                 self.bind_end_at(&mut e, false, p, target);
                 self.doc.put(e);
                 self.live.insert(id.clone());
@@ -516,7 +539,9 @@ impl Editor {
                 if let Some(mut e) = self.doc.scene.get(&id).cloned() {
                     match &mut e.kind {
                         Kind::Line { points } | Kind::Arrow { points } => {
-                            let mut end = p;
+                            let other = e.start_binding.as_ref().map(|b| b.element_id.clone());
+                            let target = self.bind_candidate(p, &id, other.as_deref());
+                            let mut end = if target.is_some() { p } else { self.grid(p) };
                             if shift {
                                 let v = p - start;
                                 let a = snap(v.y.atan2(v.x), PI / 4.0);
@@ -526,16 +551,14 @@ impl Editor {
                             e.x = 0.0;
                             e.y = 0.0;
                             e.normalize_points();
-                            let other = e.start_binding.as_ref().map(|b| b.element_id.clone());
-                            let target = self.bind_candidate(end, &id, other.as_deref());
                             self.bind_hover = target.clone();
                             self.bind_end_at(&mut e, true, end, target);
                             self.route(&mut e);
                         }
                         _ => {
-                            let mut end = p;
+                            let mut end = self.grid(p);
                             if shift {
-                                let v = p - start;
+                                let v = end - start;
                                 let s = v.x.abs().max(v.y.abs());
                                 end = start + Vec2::new(s.copysign(v.x), s.copysign(v.y));
                             }
@@ -566,8 +589,15 @@ impl Editor {
                 Gesture::Pen { id }
             }
             Gesture::Move { start, originals, moved, clicked } => {
-                let d = p - start;
+                let mut d = p - start;
                 let moved = moved || d.hypot() * zoom >= MIN_DRAG;
+                if self.snapping() {
+                    // Snap the selection's top-left corner; the shapes keep their offsets.
+                    if let Some(b) = originals.iter().map(|e| e.transform().transform_rect_bbox(e.local_rect())).reduce(|a, b| a.union(b)) {
+                        let o = b.origin();
+                        d = self.grid(o + d) - o;
+                    }
+                }
                 if moved {
                     for o in &originals {
                         let mut e = o.clone();
@@ -591,7 +621,11 @@ impl Editor {
                 Gesture::Marquee { start, current: p, base }
             }
             Gesture::Resize { handle, originals, frame, angle, center, grab } => {
-                self.resize(handle, &originals, frame, angle, center, p - (Affine::rotate(angle) * grab.to_point()).to_vec2(), shift);
+                let mut h = p - (Affine::rotate(angle) * grab.to_point()).to_vec2();
+                if angle.abs() < 1e-9 {
+                    h = self.grid(h);
+                }
+                self.resize(handle, &originals, frame, angle, center, h, shift);
                 self.follow(&ids(&originals));
                 Gesture::Resize { handle, originals, frame, angle, center, grab }
             }
@@ -619,7 +653,9 @@ impl Editor {
                 let pts = original.world_points();
                 let (mut a, mut b) = (pts[0], pts[pts.len() - 1]);
                 let fixed = if end { a } else { b };
-                let mut q = p;
+                let other_id = if end { &original.start_binding } else { &original.end_binding };
+                let other_id = other_id.as_ref().map(|b| b.element_id.clone());
+                let mut q = if self.bind_candidate(p, &original.id, other_id.as_deref()).is_some() { p } else { self.grid(p) };
                 if shift {
                     let v = p - fixed;
                     q = fixed + Vec2::from_angle(snap(v.y.atan2(v.x), PI / 4.0)) * v.hypot();

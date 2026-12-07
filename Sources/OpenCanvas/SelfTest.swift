@@ -67,23 +67,24 @@ extension CanvasModel {
         try? await Task.sleep(for: .milliseconds(ms))
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, shift: Bool = false) -> NSEvent? {
+    private func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, shift: Bool = false, command: Bool = false) -> NSEvent? {
         guard let view = canvasView, let window = view.window else { return nil }
         return NSEvent.mouseEvent(
-            with: type, location: view.convert(p, to: nil), modifierFlags: shift ? [.shift] : [],
+            with: type, location: view.convert(p, to: nil),
+            modifierFlags: NSEvent.ModifierFlags().union(shift ? .shift : []).union(command ? .command : []),
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             eventNumber: 0, clickCount: clicks, pressure: 1)
     }
 
-    private func drag(_ points: [CGPoint], shift: Bool = false) async {
+    private func drag(_ points: [CGPoint], shift: Bool = false, command: Bool = false) async {
         guard let view = canvasView, let first = points.first, let last = points.last else { return }
-        if let e = mouse(.leftMouseDown, first, shift: shift) { view.mouseDown(with: e) }
+        if let e = mouse(.leftMouseDown, first, shift: shift, command: command) { view.mouseDown(with: e) }
         for p in points.dropFirst() {
             // Interpolate so moves arrive like real input.
-            if let e = mouse(.leftMouseDragged, p, shift: shift) { view.mouseDragged(with: e) }
+            if let e = mouse(.leftMouseDragged, p, shift: shift, command: command) { view.mouseDragged(with: e) }
             await pause(8)
         }
-        if let e = mouse(.leftMouseUp, last, shift: shift) { view.mouseUp(with: e) }
+        if let e = mouse(.leftMouseUp, last, shift: shift, command: command) { view.mouseUp(with: e) }
         await pause()
     }
 
@@ -164,7 +165,9 @@ extension CanvasModel {
             await pause(2500)
             check(canvasView?.window?.styleMask.contains(.fullScreen) == true && fullScreen, "running in full screen")
         }
-        // The drawing part uses M1's layout: no sidebar (it is checked at the end).
+        // The drawing part uses M1's layout: no sidebar (it is checked at the end). Snapping is
+        // off for it (set on the session only, so the app's saved preference is untouched).
+        session.setSnap(on: false)
         showSidebar = false
         await pause(700)
         let start = session.elementCount()
@@ -407,6 +410,18 @@ extension CanvasModel {
         check(state.hasArrowType && state.arrowType == .elbow && pts.count >= 3 && square && session.boundEnds() == 2,
               "Arrow type Elbow routes the arrow at right angles, still bound (\(pts.count) points)")
         perform { session.escape() }
+        // Snap to grid: a sloppy rectangle lands on the 20 pt grid; ⌘ (bypass) leaves it as drawn.
+        session.setSnap(on: true)
+        tool = .rectangle
+        await drag(line(CGPoint(x: 203, y: 507), CGPoint(x: 297, y: 583)))
+        let b = session.selectionBounds()
+        let onGrid = b.count == 4 && b.allSatisfy { abs($0 / 20 - ($0 / 20).rounded()) < 0.001 }
+        tool = .rectangle
+        await drag(line(CGPoint(x: 403, y: 507), CGPoint(x: 497, y: 583)), command: true)
+        let free = session.selectionBounds()
+        session.setSnap(on: snapToGrid)
+        check(onGrid && free.count == 4 && free[2] - free[0] > 93 && free[2] - free[0] < 95 && snapToGrid,
+              "snap to grid (on by default) puts a drawn shape on the 20 pt grid; ⌘ draws freely (\(b), \(free), \(snapToGrid))")
         export(dir, "connectors")
     }
 
