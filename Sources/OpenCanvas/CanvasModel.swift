@@ -219,7 +219,8 @@ final class CanvasModel {
         let selectionOnly = selection && state.selectionCount > 0
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = selectionOnly ? "\(title.canvas) selection.png" : "\(title.canvas).png"
+        panel.nameFieldStringValue = !selectionOnly ? "\(title.canvas).png"
+            : state.isFrame ? "\(title.canvas) frame.png" : "\(title.canvas) selection.png"
         panel.canCreateDirectories = true
         let options = PNGExportOptionsView(dark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         panel.accessoryView = options

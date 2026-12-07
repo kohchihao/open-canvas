@@ -132,6 +132,8 @@ pub enum Kind {
     Image { file_id: String },
     /// A sticky note: a coloured card with text wrapped inside it.
     Sticky { text: String, font_size: f64 },
+    /// A titled area that owns the shapes inside it (`frame_id` on them) and clips them.
+    Frame { name: String },
 }
 
 impl Kind {
@@ -146,6 +148,7 @@ impl Kind {
             Kind::Text { .. } => "Text",
             Kind::Image { .. } => "Image",
             Kind::Sticky { .. } => "Sticky Note",
+            Kind::Frame { .. } => "Frame",
         }
     }
 
@@ -195,6 +198,9 @@ pub struct Element {
     /// two ends' stubs (kept when the shapes move).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elbow_mid: Option<f64>,
+    /// The frame this shape belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_id: Option<String>,
 }
 
 pub fn new_id() -> String {
@@ -241,6 +247,7 @@ impl Element {
             end_binding: None,
             bound_elements: Vec::new(),
             elbow_mid: None,
+            frame_id: None,
         };
         e.normalize_points();
         e
@@ -271,7 +278,12 @@ impl Element {
     /// Axis-aligned world bounds, including rotation and half the stroke.
     pub fn world_bounds(&self) -> Rect {
         let pad = self.style.stroke_width / 2.0 + if matches!(self.kind, Kind::Arrow { .. }) { 12.0 } else { 0.0 };
-        self.transform().transform_rect_bbox(self.local_rect()).inflate(pad, pad)
+        let mut local = self.local_rect();
+        if matches!(self.kind, Kind::Frame { .. }) {
+            // The title sits above the frame.
+            local.y0 -= crate::geom::FRAME_TITLE_BAND;
+        }
+        self.transform().transform_rect_bbox(local).inflate(pad, pad)
     }
 
     /// For point kinds: shifts points so their bounding box starts at (0, 0) and updates

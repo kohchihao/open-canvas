@@ -46,7 +46,7 @@ extension Tool {
     /// Tools menu order (the capsule's, without the ones not built yet).
     static let menuGroups: [[Tool]] = [
         [.select],
-        [.rectangle, .ellipse, .diamond, .arrow, .line, .pen, .text, .sticky],
+        [.rectangle, .ellipse, .diamond, .arrow, .line, .pen, .text, .sticky, .frame],
         [.eraser],
     ]
 
@@ -61,6 +61,7 @@ extension Tool {
         case .pen: "Pen"
         case .text: "Text"
         case .sticky: "Sticky Note"
+        case .frame: "Frame"
         case .eraser: "Eraser"
         }
     }
@@ -77,6 +78,7 @@ extension Tool {
         case .pen: "M4 20c3-1 4-6 7-6s2 4 5 4 3-3 4-5M14 4l4 4"
         case .text: "M5 6V4h14v2M12 4v16M9 20h6"
         case .sticky: "M4 4h16v10l-6 6H4zM14 20v-6h6"
+        case .frame: "M7 3v18M17 3v18M3 7h18M3 17h18"
         case .eraser: "M8 20h12M5 14l8-8 6 6-8 8H8z"
         }
     }
@@ -92,6 +94,7 @@ extension Tool {
         case .pen: "p"
         case .text: "t"
         case .sticky: "n"
+        case .frame: "f"
         case .eraser: "e"
         }
     }
@@ -103,6 +106,7 @@ extension Tool {
         case .select: "Select and move shapes (\(k))"
         case .text: "Add text (\(k))"
         case .sticky: "Add a sticky note (\(k))"
+        case .frame: "Draw a frame that holds the shapes inside it (\(k))"
         case .eraser: "Erase shapes by dragging over them (\(k))"
         default: "Draw with the \(name.lowercased()) tool (\(k))"
         }

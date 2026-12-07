@@ -63,6 +63,8 @@ pub const STICKY_PADDING: f64 = 12.0;
 pub const STICKY_FONT_SIZE: f64 = 13.0;
 pub const STICKY_FILL: &str = "#f8e6a6";
 pub const STICKY_INK: &str = "#3d3420";
+/// The band above a frame that holds its title (picks the frame).
+pub const FRAME_TITLE_BAND: f64 = 20.0;
 
 pub fn outline(e: &Element) -> BezPath {
     let r = e.local_rect();
@@ -73,7 +75,7 @@ pub fn outline(e: &Element) -> BezPath {
         Kind::Diamond if e.style.corners == Corners::Sharp => diamond(r),
         Kind::Diamond => round_diamond(r),
         Kind::Line { .. } | Kind::Arrow { .. } | Kind::Freedraw { .. } => polyline(&e.local_points()),
-        Kind::Text { .. } | Kind::Image { .. } => r.to_path(0.1),
+        Kind::Text { .. } | Kind::Image { .. } | Kind::Frame { .. } => r.to_path(0.1),
         Kind::Sticky { .. } => RoundedRect::from_rect(r, STICKY_RADIUS).to_path(0.1),
     }
 }
@@ -137,6 +139,11 @@ pub fn hit_test(e: &Element, world: Point, tolerance: f64) -> bool {
     let reach = tolerance + e.style.stroke_width / 2.0;
     match &e.kind {
         Kind::Text { .. } | Kind::Image { .. } | Kind::Sticky { .. } => e.local_rect().inflate(tolerance, tolerance).contains(local),
+        // A frame is picked by its border or its title, so the shapes inside it stay clickable.
+        Kind::Frame { .. } => {
+            let title = Rect::new(0.0, -FRAME_TITLE_BAND, e.width.min(200.0), 0.0);
+            title.contains(local) || distance_to_path(&outline(e), local) <= reach
+        }
         Kind::Line { .. } | Kind::Arrow { .. } => distance_to_polyline(&e.local_points(), local) <= reach,
         Kind::Freedraw { .. } => distance_to_polyline(&e.local_points(), local) <= reach + e.style.stroke_width,
         _ => {

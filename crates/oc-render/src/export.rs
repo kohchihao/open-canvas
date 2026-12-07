@@ -22,6 +22,11 @@ pub fn render_png(model: &Model, renderer: &mut Renderer, scale: f64, padding: f
 /// As `render_png`, on a transparent background when `background` is false.
 pub fn render_png_with(model: &Model, renderer: &mut Renderer, scale: f64, padding: f64, theme: Theme, background: bool) -> Result<Exported, String> {
     let bounds = model.bounds().unwrap_or(Rect::new(0.0, 0.0, 100.0, 100.0)).inflate(padding, padding);
+    render_png_rect(model, renderer, scale, bounds, theme, background)
+}
+
+/// Renders the world rectangle `bounds` of `model` (a frame's export).
+pub fn render_png_rect(model: &Model, renderer: &mut Renderer, scale: f64, bounds: Rect, theme: Theme, background: bool) -> Result<Exported, String> {
     let max_side = 8192.0;
     let scale = scale.min(max_side / bounds.width()).min(max_side / bounds.height());
     let width = (bounds.width() * scale).ceil().max(1.0) as u16;

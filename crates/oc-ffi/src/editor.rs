@@ -24,6 +24,7 @@ pub enum Tool {
     Pen,
     Text,
     Sticky,
+    Frame,
     Eraser,
 }
 
@@ -421,6 +422,17 @@ impl Editor {
                 self.live.insert(id.clone());
                 self.gesture = Gesture::Create { id, start: p };
             }
+            Tool::Frame => {
+                let p = self.grid(p);
+                let kind = Kind::Frame { name: self.next_frame_name() };
+                let style = Style { fill_style: FillStyle::None, look: Look::Clean, ..self.new_style() };
+                let e = Element::new(kind, Rect::from_points(p, p), style, self.bottom_z());
+                self.doc.begin("Add Frame");
+                let id = e.id.clone();
+                self.doc.put(e);
+                self.live.insert(id.clone());
+                self.gesture = Gesture::Create { id, start: p };
+            }
             Tool::Sticky => {
                 let p = self.grid(p);
                 let kind = Kind::Sticky { text: String::new(), font_size: geom::STICKY_FONT_SIZE };
@@ -557,7 +569,9 @@ impl Editor {
     }
 
     fn start_move(&mut self, p: Point, clicked: Option<String>) {
-        let originals: Vec<Element> = self.selected().into_iter().filter(|e| !e.locked).cloned().collect();
+        let mut originals: Vec<Element> = self.selected().into_iter().filter(|e| !e.locked).cloned().collect();
+        // A frame carries its shapes.
+        originals.extend(self.frame_children(&ids(&originals)));
         self.live = originals.iter().map(|e| e.id.clone()).collect();
         self.doc.begin("Move");
         self.gesture = Gesture::Move { start: p, originals, moved: false, clicked };
@@ -840,6 +854,11 @@ impl Editor {
                     big = true;
                 }
                 if big {
+                    if self.doc.scene.get(&id).is_some_and(Self::is_frame) {
+                        self.adopt(&id);
+                    } else {
+                        self.update_frames(std::slice::from_ref(&id));
+                    }
                     self.commit();
                     self.set_selection(vec![id]);
                     self.tool = Tool::Select;
@@ -852,6 +871,9 @@ impl Editor {
             Gesture::Pen { .. } => self.commit(),
             Gesture::Move { moved, clicked, .. } => {
                 if moved {
+                    // Moved shapes join or leave frames (a frame's own shapes stay with it).
+                    let sel = self.selection.clone();
+                    self.update_frames(&sel);
                     self.commit();
                 } else {
                     self.doc.cancel();
@@ -998,21 +1020,34 @@ impl Editor {
         // Copied lines stay bound only to shapes copied with them; copied groups are new groups.
         Self::remap_bindings(&mut copies, &map);
         Self::remap_groups(&mut copies);
+        let mut loose = Vec::new();
+        for c in &mut copies {
+            if let Some(f) = c.frame_id.take() {
+                c.frame_id = map.get(&f).cloned();
+                if c.frame_id.is_none() {
+                    loose.push(c.id.clone());
+                }
+            }
+        }
         for n in copies {
             self.doc.put(n);
         }
+        self.update_frames(&loose);
         self.commit();
         self.tool = Tool::Select;
         self.set_selection(ids);
     }
 
     pub fn duplicate(&mut self) {
-        let sel: Vec<Element> = self.selected().into_iter().cloned().collect();
+        let mut sel: Vec<Element> = self.selected().into_iter().cloned().collect();
+        sel.extend(self.frame_children(&ids(&sel)));
         self.insert_copies(sel, Vec2::new(16.0, 16.0), "Duplicate");
     }
 
     pub fn copy(&mut self) -> usize {
         self.clipboard = self.selected().into_iter().cloned().collect();
+        let kids = self.frame_children(&ids(&self.clipboard));
+        self.clipboard.extend(kids);
         self.pastes = 0;
         self.clipboard.len()
     }
@@ -1047,6 +1082,9 @@ impl Editor {
             return;
         }
         self.doc.begin("Move");
+        let sel_ids = ids(&sel);
+        let mut sel = sel;
+        sel.extend(self.frame_children(&sel_ids));
         let moved = ids(&sel);
         for mut e in sel {
             e.x += dx;
@@ -1054,6 +1092,7 @@ impl Editor {
             self.doc.put(e);
         }
         self.follow(&moved);
+        self.update_frames(&sel_ids);
         self.commit();
     }
 
@@ -1421,6 +1460,7 @@ pub fn alpha_overrides(ed: &Editor) -> HashMap<String, f32> {
 }
 
 mod connect;
+mod frames;
 mod group;
 #[cfg(test)]
 mod tests;

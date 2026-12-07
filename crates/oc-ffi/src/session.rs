@@ -231,6 +231,10 @@ pub struct EditorState {
     pub can_paste: bool,
     pub can_group: bool,
     pub can_ungroup: bool,
+    /// Frame Selection applies (something besides frames is selected).
+    pub can_frame: bool,
+    /// Exactly one frame is selected (Export Frame as PNG).
+    pub is_frame: bool,
     pub shape_count: u64,
 }
 
@@ -577,6 +581,8 @@ impl CanvasSession {
             can_paste: ed.can_paste(),
             can_group: ed.can_group(),
             can_ungroup: ed.can_ungroup(),
+            can_frame: ed.can_frame_selection(),
+            is_frame: matches!(ed.selected().as_slice(), [f] if Editor::is_frame(f)),
             shape_count: ed.doc.scene.len_live() as u64,
         }
     }
@@ -986,6 +992,16 @@ impl CanvasSession {
         self.edit(|ed| ed.ungroup());
     }
 
+    /// How many shapes are inside frames (self-test).
+    pub fn framed_shapes(&self) -> u64 {
+        self.lock().ed.doc.scene.live().filter(|e| e.frame_id.is_some()).count() as u64
+    }
+
+    /// ⌥⌘G: a frame around the selection that holds it.
+    pub fn frame_selection(&self) {
+        self.edit(|ed| ed.frame_selection());
+    }
+
     /// Double-click at a view point: enters the group there. False when there is none.
     pub fn enter_group(&self, x: f64, y: f64) -> bool {
         self.edit(|ed| ed.enter_group(Point::new(x, y)))
@@ -1048,10 +1064,20 @@ impl CanvasSession {
         let mut s = self.lock();
         let s = &mut *s;
         let theme = if options.dark { Theme::Dark } else { Theme::Light };
-        let sel: Vec<oc_model::Element> = s.ed.selected().into_iter().cloned().collect();
+        let mut sel: Vec<oc_model::Element> = s.ed.selected().into_iter().cloned().collect();
+        // A frame brings its shapes; one frame alone exports exactly its area, clipped.
+        let lone_frame = match sel.as_slice() {
+            [f] if Editor::is_frame(f) => Some(f.transform().transform_rect_bbox(f.local_rect())),
+            _ => None,
+        };
+        let sel_ids: Vec<String> = sel.iter().map(|e| e.id.clone()).collect();
+        sel.extend(s.ed.frame_children(&sel_ids));
         let out = if options.selection_only && !sel.is_empty() {
             let part = Scene::from_elements(sel);
-            oc_render::export::render_png_with(&part, &mut s.renderer, options.scale, 20.0, theme, options.background)
+            match lone_frame {
+                Some(r) => oc_render::export::render_png_rect(&part, &mut s.renderer, options.scale, r, theme, options.background),
+                None => oc_render::export::render_png_with(&part, &mut s.renderer, options.scale, 20.0, theme, options.background),
+            }
         } else {
             oc_render::export::render_png_with(&s.ed.doc.scene, &mut s.renderer, options.scale, 20.0, theme, options.background)
         };

@@ -474,6 +474,19 @@ extension CanvasModel {
         check(typing && !editingText && session.elementCount() == notes + 1 && state.title == "Sticky Note" && state.hasFill,
               "a sticky note is placed by a click and typed into straight away")
         perform { session.escape() }
+        // Frames: a frame drawn around the note holds it; Export Frame as PNG is exactly the frame.
+        let shapes = session.elementCount()
+        tool = .frame
+        await drag(line(CGPoint(x: 712, y: 112), CGPoint(x: 968, y: 388)))
+        let fb = session.selectionBounds()
+        let framePNG = (try? session.pngData(options: PngOptions(selectionOnly: true, scale: 2, background: true, dark: false)))
+            .flatMap { NSBitmapImageRep(data: $0) }
+        let fw = fb.count == 4 ? Int(((fb[2] - fb[0]) * 2).rounded()) : -1
+        if let framePNG { try? framePNG.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/frame.png")) }
+        check(session.elementCount() == shapes + 1 && state.title == "Frame" && state.isFrame && !state.canFrame
+              && abs((framePNG?.pixelsWide ?? 0) - fw) <= 2 && session.framedShapes() == 1,
+              "a frame drawn around a note holds it; Export Frame as PNG is the frame's area (\(framePNG?.pixelsWide ?? 0) px, want \(fw), \(session.framedShapes()) inside)")
+        perform { session.escape() }
         export(dir, "connectors")
     }
 

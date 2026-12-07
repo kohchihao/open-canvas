@@ -669,3 +669,72 @@ fn sticky_notes_are_placed_typed_into_and_grow_with_their_text() {
     assert!(!e.doc.scene.get(&id).unwrap().is_deleted);
     assert_eq!(e.text_at(Point::new(300.0, 300.0)), Some(id));
 }
+
+#[test]
+fn frames_hold_move_and_release_their_shapes() {
+    let mut e = ed();
+    let a = rect(&mut e, 50.0, 50.0, 40.0, 40.0);
+    // A frame drawn around a shape takes it and sits below it.
+    e.set_tool(Tool::Frame);
+    drag(&mut e, (0.0, 0.0), (300.0, 200.0), false);
+    let f = e.selection[0].clone();
+    assert_eq!(e.tool, Tool::Select);
+    assert!(matches!(&e.doc.scene.get(&f).unwrap().kind, Kind::Frame { name } if name == "Frame 1"));
+    assert!(e.doc.scene.get(&f).unwrap().z < e.doc.scene.get(&a).unwrap().z);
+    assert_eq!(e.doc.scene.get(&a).unwrap().frame_id.as_deref(), Some(f.as_str()));
+    // A shape drawn inside joins; one drawn outside does not.
+    let b = rect(&mut e, 150.0, 100.0, 40.0, 40.0);
+    let c = rect(&mut e, 400.0, 100.0, 40.0, 40.0);
+    assert_eq!(e.doc.scene.get(&b).unwrap().frame_id.as_deref(), Some(f.as_str()));
+    assert!(e.doc.scene.get(&c).unwrap().frame_id.is_none());
+    // Clicking inside the frame (not on its border) does not pick the frame.
+    e.pointer_down(Point::new(250.0, 30.0), false, 0.5, false);
+    e.pointer_up(Point::new(250.0, 30.0), false, 0.5);
+    assert!(e.selection.is_empty());
+    // Moving the frame by its title moves its shapes in one step.
+    drag(&mut e, (20.0, -10.0), (120.0, -10.0), false);
+    assert_eq!(e.selection, vec![f.clone()]);
+    assert_eq!(e.doc.scene.get(&a).unwrap().x, 150.0);
+    assert_eq!(e.doc.scene.get(&b).unwrap().x, 250.0);
+    assert_eq!(e.doc.scene.get(&c).unwrap().x, 400.0);
+    assert_eq!(e.doc.undo_label(), Some("Move"));
+    // Dragging a shape out leaves the frame; back in joins it again.
+    drag(&mut e, (150.0, 70.0), (150.0, 470.0), false);
+    assert!(e.doc.scene.get(&a).unwrap().frame_id.is_none());
+    e.undo();
+    assert_eq!(e.doc.scene.get(&a).unwrap().frame_id.as_deref(), Some(f.as_str()));
+    // Duplicating the frame copies its shapes into the new frame.
+    select(&mut e, &[&f]);
+    let n = live(&e);
+    e.duplicate();
+    assert_eq!(live(&e), n + 3);
+    let nf = e.selection[0].clone();
+    let kids = e.doc.scene.live().filter(|x| x.frame_id.as_deref() == Some(nf.as_str())).count();
+    assert_eq!(kids, 2);
+    e.undo();
+    // Deleting the frame keeps its shapes, outside any frame.
+    select(&mut e, &[&f]);
+    e.delete_selection();
+    assert!(e.doc.scene.get(&a).is_some_and(|x| !x.is_deleted && x.frame_id.is_none()));
+    e.undo();
+    assert_eq!(e.doc.scene.get(&b).unwrap().frame_id.as_deref(), Some(f.as_str()));
+}
+
+#[test]
+fn frame_selection_wraps_the_selection() {
+    let mut e = ed();
+    let a = rect(&mut e, 100.0, 100.0, 40.0, 40.0);
+    let b = rect(&mut e, 200.0, 150.0, 40.0, 40.0);
+    select(&mut e, &[&a, &b]);
+    assert!(e.can_frame_selection());
+    e.frame_selection();
+    let f = e.selection[0].clone();
+    let fr = e.doc.scene.get(&f).unwrap();
+    assert_eq!((fr.x, fr.y, fr.width, fr.height), (80.0, 80.0, 180.0, 130.0));
+    for id in [&a, &b] {
+        assert_eq!(e.doc.scene.get(id).unwrap().frame_id.as_deref(), Some(f.as_str()));
+    }
+    assert_eq!(e.doc.undo_label(), Some("Frame Selection"));
+    e.undo();
+    assert!(e.doc.scene.get(&a).unwrap().frame_id.is_none());
+}

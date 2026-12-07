@@ -78,6 +78,9 @@ pub fn pen_size(stroke_width: f64) -> f64 {
     stroke_width * 2.0 + 0.5
 }
 
+/// Frame titles, in points.
+pub const FRAME_TITLE_SIZE: f64 = 12.0;
+
 pub fn build(e: &Element) -> Built {
     let st = &e.style;
     let stroke_color = color(&st.stroke, st.opacity);
@@ -133,6 +136,16 @@ pub fn build(e: &Element) -> Built {
             let mut path = t.path;
             path.apply_affine(vello::kurbo::Affine::translate((pad, pad)));
             prims.push(Prim { path, paint: Paint::Fill, color: stroke_color });
+        }
+        Kind::Frame { name } => {
+            let r = Rect::new(0.0, 0.0, w, h).to_path(0.1);
+            let grey = Color::from_rgba8(0x8a, 0x8a, 0x90, 0xff);
+            prims.push(Prim { path: r, paint: Paint::Stroke(pen(1.0)), color: grey.with_alpha(0.7) });
+            // The title above the top-left corner.
+            let t = text::layout(name, FRAME_TITLE_SIZE, oc_model::TextAlign::Left);
+            let mut path = t.path;
+            path.apply_affine(vello::kurbo::Affine::translate((0.0, -t.height - 4.0)));
+            prims.push(Prim { path, paint: Paint::Fill, color: grey });
         }
         Kind::Image { .. } => {
             // Shown until the picture is decoded (or when its file is missing).

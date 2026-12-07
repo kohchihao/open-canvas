@@ -11,6 +11,9 @@ pub trait Painter {
     fn stroke(&mut self, transform: Affine, path: &BezPath, stroke: &Stroke, color: Color);
     /// Draws `image` with its pixel (0, 0)–(width, height) mapped through `transform`.
     fn image(&mut self, transform: Affine, image: &Bitmap, alpha: f32);
+    /// Clips what follows to `path` until `pop_clip`.
+    fn push_clip(&mut self, transform: Affine, path: &BezPath);
+    fn pop_clip(&mut self);
 }
 
 fn sampler(alpha: f32) -> ImageSampler {
@@ -34,6 +37,14 @@ impl Painter for vello::Scene {
     fn image(&mut self, transform: Affine, image: &Bitmap, alpha: f32) {
         self.draw_image(ImageBrush { image: &image.data, sampler: sampler(alpha) }, transform);
     }
+
+    fn push_clip(&mut self, transform: Affine, path: &BezPath) {
+        self.push_clip_layer(Fill::NonZero, transform, path);
+    }
+
+    fn pop_clip(&mut self) {
+        self.pop_layer();
+    }
 }
 
 impl Painter for vello_cpu::RenderContext {
@@ -56,5 +67,14 @@ impl Painter for vello_cpu::RenderContext {
         self.set_paint_transform(Affine::IDENTITY);
         self.set_paint(vello_cpu::Image { image: image.cpu.image.clone(), sampler: sampler(alpha) });
         self.fill_rect(&Rect::new(0.0, 0.0, image.width as f64, image.height as f64));
+    }
+
+    fn push_clip(&mut self, transform: Affine, path: &BezPath) {
+        self.set_transform(transform);
+        self.push_clip_layer(path);
+    }
+
+    fn pop_clip(&mut self) {
+        self.pop_layer();
     }
 }

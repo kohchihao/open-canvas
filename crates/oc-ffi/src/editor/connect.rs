@@ -242,6 +242,8 @@ impl Editor {
                 }
             }
         }
+        // Shapes in a deleted frame stay, outside any frame.
+        self.release_children(ids);
     }
 
     /// Copies keep their bindings only to shapes copied with them.

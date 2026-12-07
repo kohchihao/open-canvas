@@ -62,7 +62,7 @@ struct EditorCommands: Commands {
         CommandGroup(replacing: .importExport) {
             Button("Export as PNG…") { model.exportPNGWithPanel() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-            Button("Export Selection as PNG…") { model.exportPNGWithPanel(selection: true) }
+            Button(model.state.isFrame ? "Export Frame as PNG…" : "Export Selection as PNG…") { model.exportPNGWithPanel(selection: true) }
                 .keyboardShortcut("e", modifiers: [.command, .shift, .option])
                 .disabled(model.state.selectionCount == 0)
             Button("Export as SVG…") {}.disabled(true)
@@ -79,6 +79,9 @@ struct EditorCommands: Commands {
             Button("Ungroup") { model.perform { model.session.ungroup() } }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(model.editingText || !model.state.canUngroup)
+            Button("Frame Selection") { model.perform { model.session.frameSelection() } }
+                .keyboardShortcut("g", modifiers: [.command, .option])
+                .disabled(model.editingText || !model.state.canFrame)
             Divider()
             Button(model.state.selectionCount > 0 ? "Copy Selection as PNG" : "Copy Canvas as PNG") { model.copyAsPNG() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])

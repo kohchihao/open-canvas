@@ -380,6 +380,7 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     @objc func copyAsPNG(_ sender: Any?) { model.copyAsPNG() }
     @objc func groupSelection(_ sender: Any?) { model.perform { model.session.group() } }
     @objc func ungroupSelection(_ sender: Any?) { model.perform { model.session.ungroup() } }
+    @objc func frameSelection(_ sender: Any?) { model.perform { model.session.frameSelection() } }
     @objc func exportSelectionPNG(_ sender: Any?) { model.exportPNGWithPanel(selection: true) }
 
     /// Right-click: selects the shape under the pointer, then offers what applies to it.
@@ -402,12 +403,13 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         if model.state.selectionCount > 0 {
             add("Duplicate", #selector(duplicateSelection(_:)))
             add("Delete", #selector(delete(_:)))
-            if model.state.canGroup || model.state.canUngroup { menu.addItem(.separator()) }
+            if model.state.canGroup || model.state.canUngroup || model.state.canFrame { menu.addItem(.separator()) }
             if model.state.canGroup { add("Group", #selector(groupSelection(_:))) }
             if model.state.canUngroup { add("Ungroup", #selector(ungroupSelection(_:))) }
+            if model.state.canFrame { add("Frame Selection", #selector(frameSelection(_:))) }
             menu.addItem(.separator())
             add("Copy as PNG", #selector(copyAsPNG(_:)))
-            add("Export Selection as PNG…", #selector(exportSelectionPNG(_:)))
+            add(model.state.isFrame ? "Export Frame as PNG…" : "Export Selection as PNG…", #selector(exportSelectionPNG(_:)))
         } else if model.state.shapeCount > 0 {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             add("Select All", #selector(selectAll(_:)))

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use oc_model::{Element, Kind, Scene as Model};
 use vello::Scene;
-use vello::kurbo::{Affine, Rect};
+use vello::kurbo::{Affine, Rect, Shape};
 
 use crate::image::Bitmap;
 use crate::painter::Painter;
@@ -57,6 +57,10 @@ fn shape_key(e: &Element) -> u64 {
         Kind::Image { file_id } => {
             8u8.hash(&mut h);
             file_id.hash(&mut h);
+        }
+        Kind::Frame { name } => {
+            10u8.hash(&mut h);
+            name.hash(&mut h);
         }
         Kind::Sticky { text, font_size } => {
             9u8.hash(&mut h);
@@ -162,10 +166,27 @@ impl Renderer {
         b.draw_some(painter, view * e.transform(), theme, alpha, without_text);
     }
 
+    /// Draws `e`, clipped to its frame when it is in one.
+    pub fn draw_framed(&mut self, painter: &mut impl Painter, view: Affine, e: &Element, model: &Model, theme: Theme, alpha: f32) {
+        let frame = e
+            .frame_id
+            .as_deref()
+            .and_then(|f| model.get(f))
+            .filter(|f| !f.is_deleted && matches!(f.kind, Kind::Frame { .. }));
+        match frame {
+            Some(f) => {
+                painter.push_clip(view * f.transform(), &f.local_rect().to_path(0.1));
+                self.draw_element(painter, view, e, theme, alpha);
+                painter.pop_clip();
+            }
+            None => self.draw_element(painter, view, e, theme, alpha),
+        }
+    }
+
     /// Draws every live element in z order (export).
     pub fn draw_all(&mut self, painter: &mut impl Painter, model: &Model, view: Affine, theme: Theme) {
         for e in model.live() {
-            self.draw_element(painter, view, e, theme, 1.0);
+            self.draw_framed(painter, view, e, model, theme, 1.0);
         }
     }
 
@@ -193,7 +214,7 @@ impl Renderer {
                 let e = model.at(i);
                 let a = alpha(&e.id);
                 if a > 0.0 {
-                    self.draw_element(frame, view, e, theme, a);
+                    self.draw_framed(frame, view, e, model, theme, a);
                 }
             }
         } else {
@@ -211,7 +232,7 @@ impl Renderer {
                 world.reset();
                 for e in model.live() {
                     if hidden_sorted.binary_search(&e.id).is_err() {
-                        self.draw_element(&mut world, Affine::IDENTITY, e, theme, 1.0);
+                        self.draw_framed(&mut world, Affine::IDENTITY, e, model, theme, 1.0);
                     }
                 }
                 self.world = world;
@@ -226,7 +247,7 @@ impl Renderer {
                 if let Some(e) = model.get(id).filter(|e| !e.is_deleted) {
                     let a = alpha(id);
                     if a > 0.0 {
-                        self.draw_element(frame, view, e, theme, a);
+                        self.draw_framed(frame, view, e, model, theme, a);
                     }
                 }
             }
