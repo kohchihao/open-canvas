@@ -13,7 +13,7 @@ use oc_render::{Color, Painter, Renderer, SplitMix, Theme, palette, theme};
 use oc_store::{Camera as StoredCamera, Saver, Store};
 use vello::Scene as VelloScene;
 
-use crate::editor::{self, Editor, Frame, Handle, Hover, Tool};
+use crate::editor::{self, AlignTo, Editor, Frame, Handle, Hover, Order, Tool};
 use crate::stats::{FrameStats, Recorder};
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +255,11 @@ pub struct EditorState {
     pub can_frame: bool,
     /// Exactly one frame is selected (Export Frame as PNG).
     pub is_frame: bool,
+    /// Object menu: Remove Frame, Align (2+ shapes or groups), Distribute (3+), Lock / Unlock.
+    pub can_remove_frame: bool,
+    pub can_align: bool,
+    pub can_distribute: bool,
+    pub all_locked: bool,
     pub shape_count: u64,
 }
 
@@ -632,6 +637,10 @@ impl CanvasSession {
             can_ungroup: ed.can_ungroup(),
             can_frame: ed.can_frame_selection(),
             is_frame: matches!(ed.selected().as_slice(), [f] if Editor::is_frame(f)),
+            can_remove_frame: ed.can_remove_frame(),
+            can_align: ed.can_align(),
+            can_distribute: ed.can_distribute(),
+            all_locked: ed.all_locked(),
             shape_count: ed.doc.scene.len_live() as u64,
         }
     }
@@ -1044,6 +1053,31 @@ impl CanvasSession {
     /// How many shapes are inside frames (self-test).
     pub fn framed_shapes(&self) -> u64 {
         self.lock().ed.doc.scene.live().filter(|e| e.frame_id.is_some()).count() as u64
+    }
+
+    /// Object › Arrange: restacks the selection.
+    pub fn arrange(&self, order: Order) {
+        self.edit(|ed| ed.arrange(order));
+    }
+
+    /// Object › Align: lines up the selected shapes (groups as one) on an edge or centre.
+    pub fn align(&self, to: AlignTo) {
+        self.edit(|ed| ed.align(to));
+    }
+
+    /// Object › Distribute: equal gaps between the selected shapes.
+    pub fn distribute(&self, horizontal: bool) {
+        self.edit(|ed| ed.distribute(horizontal));
+    }
+
+    /// ⌘L: Lock or Unlock the selection.
+    pub fn toggle_lock(&self) {
+        self.edit(|ed| ed.toggle_lock());
+    }
+
+    /// Object › Remove Frame: the frame goes, its shapes stay.
+    pub fn remove_frame(&self) {
+        self.edit(|ed| ed.remove_frame());
     }
 
     /// ⌥⌘G: a frame around the selection that holds it.

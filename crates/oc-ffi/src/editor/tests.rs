@@ -738,3 +738,68 @@ fn frame_selection_wraps_the_selection() {
     e.undo();
     assert!(e.doc.scene.get(&a).unwrap().frame_id.is_none());
 }
+
+#[test]
+fn arrange_restacks_the_selection() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 40.0, 40.0);
+    let b = rect(&mut e, 100.0, 0.0, 40.0, 40.0);
+    let c = rect(&mut e, 200.0, 0.0, 40.0, 40.0);
+    let order = |e: &Editor| e.doc.scene.live().map(|x| x.id.clone()).collect::<Vec<_>>();
+    select(&mut e, &[&a]);
+    e.arrange(Order::Forward);
+    assert_eq!(order(&e), vec![b.clone(), a.clone(), c.clone()]);
+    assert_eq!(e.doc.undo_label(), Some("Bring Forward"));
+    e.arrange(Order::Front);
+    assert_eq!(order(&e), vec![b.clone(), c.clone(), a.clone()]);
+    e.arrange(Order::Backward);
+    assert_eq!(order(&e), vec![b.clone(), a.clone(), c.clone()]);
+    e.arrange(Order::Back);
+    assert_eq!(order(&e), vec![a.clone(), b.clone(), c.clone()]);
+    e.undo();
+    assert_eq!(order(&e), vec![b.clone(), a.clone(), c.clone()]);
+}
+
+#[test]
+fn align_distribute_and_lock() {
+    let mut e = ed();
+    let a = rect(&mut e, 0.0, 0.0, 40.0, 40.0);
+    let b = rect(&mut e, 100.0, 30.0, 20.0, 20.0);
+    let c = rect(&mut e, 300.0, 70.0, 60.0, 10.0);
+    let x = |e: &Editor, id: &String| e.doc.scene.get(id).unwrap().x;
+    let y = |e: &Editor, id: &String| e.doc.scene.get(id).unwrap().y;
+    select(&mut e, &[&a, &b]);
+    assert!(e.can_align() && !e.can_distribute());
+    e.align(AlignTo::Top);
+    assert_eq!((y(&e, &a), y(&e, &b)), (0.0, 0.0));
+    e.align(AlignTo::Right);
+    assert_eq!((x(&e, &a), x(&e, &b)), (80.0, 100.0));
+    assert_eq!(e.doc.undo_label(), Some("Align"));
+    e.undo();
+    // Distribute: a 0..40, b 100..120, c 300..360: gaps become (360 - 120) / 2 = 120.
+    select(&mut e, &[&a, &b, &c]);
+    e.distribute(true);
+    assert_eq!((x(&e, &a), x(&e, &b), x(&e, &c)), (0.0, 160.0, 300.0));
+    // Locked shapes keep still.
+    select(&mut e, &[&b]);
+    e.toggle_lock();
+    assert!(e.all_locked());
+    e.nudge(10.0, 0.0);
+    assert_eq!(x(&e, &b), 160.0);
+    e.toggle_lock();
+    assert!(!e.all_locked());
+}
+
+#[test]
+fn remove_frame_keeps_its_shapes() {
+    let mut e = ed();
+    let a = rect(&mut e, 10.0, 10.0, 20.0, 20.0);
+    select(&mut e, &[&a]);
+    e.frame_selection();
+    let f = e.selection[0].clone();
+    assert!(e.can_remove_frame());
+    e.remove_frame();
+    assert!(e.doc.scene.get(&f).unwrap().is_deleted);
+    assert_eq!(e.selection, vec![a.clone()]);
+    assert!(e.doc.scene.get(&a).unwrap().frame_id.is_none());
+}

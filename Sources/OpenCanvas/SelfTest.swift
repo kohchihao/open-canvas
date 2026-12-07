@@ -487,6 +487,19 @@ extension CanvasModel {
               && abs((framePNG?.pixelsWide ?? 0) - fw) <= 2 && session.framedShapes() == 1,
               "a frame drawn around a note holds it; Export Frame as PNG is the frame's area (\(framePNG?.pixelsWide ?? 0) px, want \(fw), \(session.framedShapes()) inside)")
         perform { session.escape() }
+        // Object menu: between the app's menus, with Group, Arrange, Align, Distribute and Lock.
+        let object = NSApp.mainMenu?.items.first { $0.title == "Object" }?.submenu
+        let titles = object?.items.map(\.title) ?? []
+        let arrange = object?.item(withTitle: "Arrange")?.submenu?.items.map(\.keyEquivalent) ?? []
+        let editTitles = NSApp.mainMenu?.items.first { $0.title == "Edit" }?.submenu?.items.map(\.title) ?? []
+        perform { session.selectAll() }
+        perform { session.toggleLock() }
+        let locked = state.allLocked && state.undoLabel == "Lock"
+        undo()
+        perform { session.escape() }
+        check(["Group", "Ungroup", "Frame Selection", "Remove Frame", "Arrange", "Align", "Distribute", "Lock"].allSatisfy(titles.contains)
+              && arrange == ["]", "]", "[", "["] && !editTitles.contains("Group") && locked,
+              "Object menu holds Group, Frame, Arrange (⌘] ⌘[), Align, Distribute and Lock (⌘L) (\(titles), \(arrange))")
         // SVG: the whole canvas as well-formed SVG with the picture embedded and the frame clipped.
         let svg = session.svgData(options: SvgOptions(selectionOnly: false, background: true, dark: false))
         try? Data(svg.utf8).write(to: URL(fileURLWithPath: "\(dir)/canvas.svg"))

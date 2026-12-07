@@ -1469,7 +1469,9 @@ pub fn alpha_overrides(ed: &Editor) -> HashMap<String, f32> {
 }
 
 mod connect;
+mod arrange;
 mod frames;
+pub use arrange::{AlignTo, Order};
 mod group;
 #[cfg(test)]
 mod tests;

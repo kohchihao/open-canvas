@@ -386,6 +386,10 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
     @objc func groupSelection(_ sender: Any?) { model.perform { model.session.group() } }
     @objc func ungroupSelection(_ sender: Any?) { model.perform { model.session.ungroup() } }
     @objc func frameSelection(_ sender: Any?) { model.perform { model.session.frameSelection() } }
+    @objc func removeFrame(_ sender: Any?) { model.perform { model.session.removeFrame() } }
+    @objc func bringToFront(_ sender: Any?) { model.perform { model.session.arrange(order: .front) } }
+    @objc func sendToBack(_ sender: Any?) { model.perform { model.session.arrange(order: .back) } }
+    @objc func toggleLock(_ sender: Any?) { model.perform { model.session.toggleLock() } }
     @objc func exportSelectionPNG(_ sender: Any?) { model.exportPNGWithPanel(selection: true) }
 
     /// Right-click: selects the shape under the pointer, then offers what applies to it.
@@ -408,10 +412,15 @@ final class CanvasNSView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         if model.state.selectionCount > 0 {
             add("Duplicate", #selector(duplicateSelection(_:)))
             add("Delete", #selector(delete(_:)))
-            if model.state.canGroup || model.state.canUngroup || model.state.canFrame { menu.addItem(.separator()) }
+            menu.addItem(.separator())
             if model.state.canGroup { add("Group", #selector(groupSelection(_:))) }
             if model.state.canUngroup { add("Ungroup", #selector(ungroupSelection(_:))) }
             if model.state.canFrame { add("Frame Selection", #selector(frameSelection(_:))) }
+            if model.state.canRemoveFrame { add("Remove Frame", #selector(removeFrame(_:))) }
+            menu.addItem(.separator())
+            add("Bring to Front", #selector(bringToFront(_:)))
+            add("Send to Back", #selector(sendToBack(_:)))
+            add(model.state.allLocked ? "Unlock" : "Lock", #selector(toggleLock(_:)))
             menu.addItem(.separator())
             add("Copy as PNG", #selector(copyAsPNG(_:)))
             add("Copy as SVG", #selector(copyAsSVG(_:)))

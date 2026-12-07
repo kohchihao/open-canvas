@@ -85,22 +85,59 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("d")
                 .disabled(model.editingText || model.state.selectionCount == 0)
             Divider()
-            Button("Group") { model.perform { model.session.group() } }
-                .keyboardShortcut("g")
-                .disabled(model.editingText || !model.state.canGroup)
-            Button("Ungroup") { model.perform { model.session.ungroup() } }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(model.editingText || !model.state.canUngroup)
-            Button("Frame Selection") { model.perform { model.session.frameSelection() } }
-                .keyboardShortcut("g", modifiers: [.command, .option])
-                .disabled(model.editingText || !model.state.canFrame)
-            Divider()
             Button(model.state.selectionCount > 0 ? "Copy Selection as PNG" : "Copy Canvas as PNG") { model.copyAsPNG() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.editingText || model.state.shapeCount == 0)
             Button(model.state.selectionCount > 0 ? "Copy Selection as SVG" : "Copy Canvas as SVG") { model.copyAsSVG() }
                 .keyboardShortcut("c", modifiers: [.command, .option, .shift])
                 .disabled(model.editingText || model.state.shapeCount == 0)
+        }
+        CommandMenu("Object") {
+            let off = model.editingText
+            let none = off || model.state.selectionCount == 0
+            Button("Group") { model.perform { model.session.group() } }
+                .keyboardShortcut("g")
+                .disabled(off || !model.state.canGroup)
+            Button("Ungroup") { model.perform { model.session.ungroup() } }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(off || !model.state.canUngroup)
+            Divider()
+            Button("Frame Selection") { model.perform { model.session.frameSelection() } }
+                .keyboardShortcut("g", modifiers: [.command, .option])
+                .disabled(off || !model.state.canFrame)
+            Button("Remove Frame") { model.perform { model.session.removeFrame() } }
+                .disabled(off || !model.state.canRemoveFrame)
+            Divider()
+            Menu("Arrange") {
+                Button("Bring to Front") { model.perform { model.session.arrange(order: .front) } }
+                    .keyboardShortcut("]", modifiers: [.command, .shift])
+                Button("Bring Forward") { model.perform { model.session.arrange(order: .forward) } }
+                    .keyboardShortcut("]")
+                Button("Send Backward") { model.perform { model.session.arrange(order: .backward) } }
+                    .keyboardShortcut("[")
+                Button("Send to Back") { model.perform { model.session.arrange(order: .back) } }
+                    .keyboardShortcut("[", modifiers: [.command, .shift])
+            }
+            .disabled(none)
+            Menu("Align") {
+                Button("Left Edges") { model.perform { model.session.align(to: .left) } }
+                Button("Centres") { model.perform { model.session.align(to: .center) } }
+                Button("Right Edges") { model.perform { model.session.align(to: .right) } }
+                Divider()
+                Button("Top Edges") { model.perform { model.session.align(to: .top) } }
+                Button("Middles") { model.perform { model.session.align(to: .middle) } }
+                Button("Bottom Edges") { model.perform { model.session.align(to: .bottom) } }
+            }
+            .disabled(off || !model.state.canAlign)
+            Menu("Distribute") {
+                Button("Horizontally") { model.perform { model.session.distribute(horizontal: true) } }
+                Button("Vertically") { model.perform { model.session.distribute(horizontal: false) } }
+            }
+            .disabled(off || !model.state.canDistribute)
+            Divider()
+            Button(model.state.allLocked ? "Unlock" : "Lock") { model.perform { model.session.toggleLock() } }
+                .keyboardShortcut("l")
+                .disabled(none)
         }
         CommandMenu("Tools") {
             ForEach(Array(Tool.menuGroups.enumerated()), id: \.offset) { i, group in
