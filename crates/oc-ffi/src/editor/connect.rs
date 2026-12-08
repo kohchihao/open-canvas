@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use oc_model::connect::{self, ElbowEnd, ElbowRoute, MidSegment};
-use oc_model::kurbo::Point;
+use oc_model::kurbo::{Point, Rect};
 use oc_model::{ArrowType, Binding, Element, Kind};
 
 use super::Editor;
@@ -180,7 +180,45 @@ impl Editor {
             }
             None => ElbowEnd { point: free, dir: connect::axis_dir(other - free), bbox: None },
         };
-        Some(connect::elbow(end(st, s_free, e_ref), end(et, e_free, s_ref), line.elbow_mid))
+        let (a, b) = (end(st, s_free, e_ref), end(et, e_free, s_ref));
+        // A middle segment the person placed stays where they put it.
+        if line.elbow_mid.is_some() {
+            return Some(connect::elbow(a, b, line.elbow_mid));
+        }
+        let skip: Vec<&str> = [line.id.as_str()].into_iter().chain(st.map(|(t, _)| t.id.as_str())).chain(et.map(|(t, _)| t.id.as_str())).collect();
+        let obstacles = self.route_obstacles(a, b, &skip);
+        Some(connect::elbow_around(a, b, None, &obstacles))
+    }
+
+    /// The shapes near an elbow route's ends that it should go around: boxes, notes, pictures
+    /// (not texts, lines, drawings or frames), nearest first, at most `connect::MAX_OBSTACLES`.
+    fn route_obstacles(&self, a: ElbowEnd, b: ElbowEnd, skip: &[&str]) -> Vec<Rect> {
+        let mut area = Rect::from_points(a.point, b.point);
+        for r in [a.bbox, b.bbox].into_iter().flatten() {
+            area = area.union(r);
+        }
+        let reach = 200.0;
+        let centre = area.center();
+        let mut found: Vec<(f64, Rect)> = self
+            .doc
+            .scene
+            .query(area.inflate(reach, reach))
+            .into_iter()
+            .map(|i| self.doc.scene.at(i))
+            .filter(|e| {
+                !e.is_deleted
+                    && !skip.contains(&e.id.as_str())
+                    && matches!(e.kind, Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Sticky { .. } | Kind::Image { .. })
+            })
+            .map(|e| {
+                let r = e.transform().transform_rect_bbox(e.local_rect());
+                (r.center().distance(centre), r)
+            })
+            // A shape around an end (say, a big box holding both) is not in the way.
+            .filter(|(_, r)| !r.contains(a.point) && !r.contains(b.point))
+            .collect();
+        found.sort_by(|x, y| x.0.total_cmp(&y.0));
+        found.into_iter().take(connect::MAX_OBSTACLES).map(|(_, r)| r).collect()
     }
 
     /// The draggable middle segment of a selected elbow line: its handle in world units.
@@ -255,6 +293,22 @@ impl Editor {
             }
             lines.extend(e.bound_elements.iter().cloned());
         }
+        // Elbow arrows a moved shape now stands in the way of go around it.
+        let mut near = Vec::new();
+        for id in moved {
+            let Some(e) = self.doc.scene.get(id).filter(|e| !e.is_connector() && !e.is_deleted) else { continue };
+            if !matches!(e.kind, Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Sticky { .. } | Kind::Image { .. }) {
+                continue;
+            }
+            let r = e.world_bounds().inflate(connect::CLEARANCE, connect::CLEARANCE);
+            for i in self.doc.scene.query(r) {
+                let l = self.doc.scene.at(i);
+                if l.is_connector() && l.style.arrow_type == ArrowType::Elbow && (l.start_binding.is_some() || l.end_binding.is_some()) {
+                    near.push(l.id.clone());
+                }
+            }
+        }
+        lines.extend(near);
         let mut seen = HashSet::new();
         lines.retain(|id| seen.insert(id.clone()));
         for id in lines {

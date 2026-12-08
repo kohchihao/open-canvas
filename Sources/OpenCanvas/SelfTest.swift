@@ -482,6 +482,23 @@ extension CanvasModel {
               && !els.contains { ($0["id"] as? String) == labelId } && shot && session.elementCount() == before,
               "an agent's box label reads back on the box, re-fits when it narrows, and goes with the box")
         undo(); undo(); undo()
+        // An elbow arrow from A to C goes around B, which sits between them.
+        let routed = await call(#"{"v":1,"id":9,"client":"claude-code","method":"add_elements","params":{"elements":[{"type":"rectangle","ref":"a","x":-600,"y":-300,"width":100,"height":60},{"type":"rectangle","ref":"b","x":-400,"y":-320,"width":100,"height":100},{"type":"rectangle","ref":"c","x":-200,"y":-300,"width":100,"height":60},{"type":"arrow","ref":"l","arrow_type":"elbow","start":{"ref":"a"},"end":{"ref":"c"}}]}}"#)
+        let lineId = (try? JSONSerialization.jsonObject(with: Data(routed.utf8)) as? [String: Any])
+            .flatMap { $0["result"] as? [String: Any] }.flatMap { $0["refs"] as? [String: String] }?["l"] ?? ""
+        let all = await call(#"{"v":1,"id":10,"method":"get_canvas","params":{}}"#)
+        let shapes = (try? JSONSerialization.jsonObject(with: Data(all.utf8)) as? [String: Any])
+            .flatMap { $0["result"] as? [String: Any] }.flatMap { $0["elements"] as? [[String: Any]] } ?? []
+        let pts = (shapes.first { ($0["id"] as? String) == lineId }?["points"] as? [[Double]]) ?? []
+        let inB = { (p: [Double]) in p[0] > -400 && p[0] < -300 && p[1] > -320 && p[1] < -220 }
+        let clear = pts.count >= 4 && zip(pts, pts.dropFirst()).allSatisfy { a, b in
+            (0...20).allSatisfy { i in
+                let t = Double(i) / 20
+                return !inB([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+            }
+        }
+        check(clear, "an elbow arrow goes around a shape in its way (\(pts.count) points)")
+        undo()
     }
 
     /// Connectors on the (empty) second canvas: bind, follow a moved shape, undo, elbow.
