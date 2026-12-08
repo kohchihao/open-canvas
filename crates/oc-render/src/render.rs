@@ -35,6 +35,7 @@ fn shape_key(e: &Element) -> u64 {
     f(s.stroke_width, &mut h);
     f(s.opacity, &mut h);
     s.seed.hash(&mut h);
+    (s.corners as u8, s.start_head).hash(&mut h);
     match &e.kind {
         Kind::Rectangle => 1u8.hash(&mut h),
         Kind::Ellipse => 2u8.hash(&mut h),
@@ -254,5 +255,35 @@ impl Renderer {
         }
         stats.built = self.cache.len().saturating_sub(before);
         stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kurbo::Rect;
+    use oc_model::{Corners, Style};
+
+    /// Every style change that changes the drawing rebuilds the cached prims (Marcus, 8 Dec:
+    /// switching an existing arrow between one head and two did nothing on screen).
+    #[test]
+    fn style_changes_rebuild_cached_prims() {
+        let mut r = Renderer::new();
+        let k = Kind::Arrow { points: vec![[0.0, 0.0], [120.0, 0.0]] };
+        let mut a = Element::new(k, Rect::new(0.0, 0.0, 120.0, 0.0), Style::default(), "a0".into());
+        let one = r.built(&a).prims.len();
+        a.style.start_head = true;
+        a.touch();
+        let two = r.built(&a).prims.len();
+        assert!(two > one, "{one} -> {two}");
+        a.style.start_head = false;
+        a.touch();
+        assert_eq!(r.built(&a).prims.len(), one);
+
+        let mut b = Element::new(Kind::Rectangle, Rect::new(0.0, 0.0, 100.0, 60.0), Style::default(), "a1".into());
+        let round = r.built(&b);
+        b.style.corners = Corners::Sharp;
+        b.touch();
+        assert!(!Arc::ptr_eq(&round, &r.built(&b)));
     }
 }

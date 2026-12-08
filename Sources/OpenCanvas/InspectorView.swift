@@ -308,6 +308,12 @@ final class ColourPanelBridge: NSObject {
 
 /// The mockup's segmented control: a radius-8 track with 2 pt padding, 24 pt segments with
 /// radius 6; the selected one is raised (white, or #5a5a62 in dark, with a small shadow).
+/// Where each segmented option sits in the window (top-left origin), by its help text, so the
+/// self-test can click the real control.
+enum ControlFrames {
+    static var byLabel: [String: CGRect] = [:]
+}
+
 struct Segmented<T: Equatable>: View {
     let options: [(T, String, String)]
     let selected: T
@@ -338,6 +344,7 @@ struct Segmented<T: Equatable>: View {
                 }
                 .buttonStyle(.plain)
                 .help(o.2)
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { ControlFrames.byLabel[o.2] = $0 }
                 .accessibilityLabel(o.2)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }

@@ -131,6 +131,35 @@ extension CanvasModel {
         session.setDark(dark: self.dark)
     }
 
+    /// Clicks the inspector option with this help text: a mouse down and up sent through the
+    /// window, as a real click.
+    private func pressInspector(_ label: String) async -> Bool {
+        guard let window = canvasView?.window, let content = window.contentView,
+              let r = ControlFrames.byLabel[label], r.width > 0 else { return false }
+        let at = CGPoint(x: r.midX, y: content.bounds.height - r.midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+            window.sendEvent(e)
+            await pause(30)
+        }
+        await pause(120)
+        refresh()
+        return true
+    }
+
+    /// Dark pixels in a PNG of the selection, drawn with the app's own (cached) renderer.
+    private func inkPixels() async -> Int {
+        guard let data = try? session.pngData(options: PngOptions(selectionOnly: true, scale: 2, background: false, dark: false, embedScene: false)),
+              let rep = NSBitmapImageRep(data: data) else { return -1 }
+        var n = 0
+        for x in 0..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 { n += 1 }
+        }
+        return n
+    }
+
     /// True when a click at `p` (content coordinates, top left origin) lands in the SwiftUI
     /// content, not in the title bar or toolbar views above it.
     /// The view a click at `p` (content coordinates, top left origin) goes to.
@@ -409,14 +438,23 @@ extension CanvasModel {
         let square = zip(pts, pts.dropFirst()).allSatisfy { abs($0.x - $1.x) < 0.01 || abs($0.y - $1.y) < 0.01 }
         check(state.hasArrowType && state.arrowType == .elbow && pts.count >= 3 && square && session.boundEnds() == 2,
               "Arrow type Elbow routes the arrow at right angles, still bound (\(pts.count) points)")
-        // Arrowheads: End or Both (an arrow never has none); one undo step, the route unchanged.
+        // Arrowheads: End or Both (an arrow never has none), pressed in the inspector on this
+        // existing arrow both ways; the drawing must change too, not only the state (Marcus, 8 Dec:
+        // the cached drawing kept its old heads).
         check(state.hasArrowheads && state.arrowheads == .end, "a new arrow has one head, at its end")
-        perform { session.setArrowheads(heads: .both) }
-        check(state.arrowheads == .both && state.undoLabel == "Change Arrowheads" && session.connectorPoints() == elbow,
-              "Arrowheads Both puts a head at each end (\(state.undoLabel ?? "-"))")
+        let oneHead = await inkPixels()
+        let pressedBoth = await pressInspector("Heads at both ends")
+        let twoHeads = await inkPixels()
+        check(pressedBoth && state.arrowheads == .both && state.undoLabel == "Change Arrowheads"
+              && session.connectorPoints() == elbow && twoHeads > oneHead + 20,
+              "Arrowheads › Both in the inspector draws a head at each end of an existing arrow (ink \(oneHead) → \(twoHeads), \(state.undoLabel ?? "-"))")
+        let pressedEnd = await pressInspector("Head at the end")
+        let backToOne = await inkPixels()
+        check(pressedEnd && state.arrowheads == .end && abs(backToOne - oneHead) <= 2,
+              "Arrowheads › End in the inspector takes the start head off again (ink \(twoHeads) → \(backToOne), want \(oneHead))")
         undo()
-        check(state.arrowheads == .end, "undo goes back to one head")
-        perform { session.setArrowheads(heads: .both) }
+        let undone = await inkPixels()
+        check(state.arrowheads == .both && abs(undone - twoHeads) <= 2, "undo puts the second head back (ink \(undone), want \(twoHeads))")
         perform { session.escape() }
         // With nothing selected it sets the next arrow's heads: back to one for the pictures below.
         perform { session.setArrowheads(heads: .end) }
