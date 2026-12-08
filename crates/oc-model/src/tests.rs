@@ -177,3 +177,17 @@ fn corners_default_round_and_change_the_outline() {
     d.style.corners = Corners::Sharp;
     assert!(geom::outline(&d).area().abs() > round);
 }
+
+#[test]
+fn start_head_defaults_off_and_round_trips() {
+    let k = Kind::Arrow { points: vec![[0.0, 0.0], [100.0, 0.0]] };
+    let mut e = Element::new(k, Rect::new(0.0, 0.0, 100.0, 0.0), Style::default(), "a0".into());
+    // Documents saved before double-headed arrows have no field: one head, at the end.
+    let json = serde_json::to_string(&e).unwrap();
+    assert!(!json.contains("start_head"), "{json}");
+    let old: Element = serde_json::from_str(&json).unwrap();
+    assert!(!old.style.start_head);
+    e.style.start_head = true;
+    let back: Element = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+    assert!(back.style.start_head);
+}

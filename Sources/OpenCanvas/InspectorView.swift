@@ -155,6 +155,14 @@ struct InspectorView: View {
                 }
             }
         }
+        if st.hasArrowheads {
+            section("Arrowheads", p) {
+                Segmented(options: [(Arrowheads.end, "End", "Head at the end"), (.both, "Both", "Heads at both ends")],
+                          selected: st.arrowheads, palette: p) { h in
+                    model.perform { model.session.setArrowheads(heads: h) }
+                }
+            }
+        }
         if st.hasCorners {
             section("Corners", p) {
                 Segmented(options: [(CornerStyle.sharp, "Sharp", "Sharp"), (.round, "Round", "Round")],

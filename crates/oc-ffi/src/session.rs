@@ -89,6 +89,13 @@ impl From<oc_model::ArrowType> for ArrowKind {
     }
 }
 
+/// Where an arrow has heads: always at the end, and optionally at the start too.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrowheads {
+    End,
+    Both,
+}
+
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
     None,
@@ -241,6 +248,9 @@ pub struct EditorState {
     /// The selection (or the tool) is a line or arrow (shows Arrow type).
     pub has_arrow_type: bool,
     pub arrow_type: ArrowKind,
+    /// The selection (or the tool) holds an arrow (shows Arrowheads).
+    pub has_arrowheads: bool,
+    pub arrowheads: Arrowheads,
     /// The selection holds text (shows the text size row).
     pub has_text: bool,
     /// The selection holds a shape with an inside (shows the fill rows).
@@ -627,6 +637,9 @@ impl CanvasSession {
         } else {
             sel.iter().any(|e| e.is_connector())
         };
+        let arrows: Vec<_> = sel.iter().filter(|e| matches!(e.kind, oc_model::Kind::Arrow { .. })).collect();
+        let has_arrowheads = if sel.is_empty() { ed.tool == Tool::Arrow } else { !arrows.is_empty() };
+        let start_head = arrows.first().map_or(style.start_head, |e| e.style.start_head);
         let title = match sel.as_slice() {
             [] => "Canvas".to_string(),
             [e] => e.kind.name().to_string(),
@@ -641,6 +654,8 @@ impl CanvasSession {
             corners: style.corners.into(),
             has_arrow_type,
             arrow_type: style.arrow_type.into(),
+            has_arrowheads,
+            arrowheads: if start_head { Arrowheads::Both } else { Arrowheads::End },
             has_text,
             has_fill,
             stroke: style.stroke.clone(),
@@ -801,6 +816,10 @@ impl CanvasSession {
 
     pub fn set_arrow_type(&self, arrow_type: ArrowKind) {
         self.edit(|ed| ed.set_arrow_type(arrow_type.into()));
+    }
+
+    pub fn set_arrowheads(&self, heads: Arrowheads) {
+        self.edit(|ed| ed.set_start_head(heads == Arrowheads::Both));
     }
 
     pub fn set_corners(&self, corners: CornerStyle) {

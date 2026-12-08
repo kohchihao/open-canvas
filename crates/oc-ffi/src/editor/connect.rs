@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use oc_model::connect::{self, ElbowEnd, ElbowRoute, MidSegment};
 use oc_model::kurbo::Point;
-use oc_model::{ArrowType, Binding, Element};
+use oc_model::{ArrowType, Binding, Element, Kind};
 
 use super::Editor;
 
@@ -206,6 +206,27 @@ impl Editor {
                 let p = e.world_points();
                 e.set_world_points(&[p[0], p[p.len() - 1]]);
                 self.route(&mut e);
+                self.doc.put(e);
+            }
+            self.commit();
+        }
+        self.touch_ui();
+    }
+
+    /// Gives the selected arrows a head at the start too, or only at the end (one undo step).
+    /// An arrow always keeps its end head; lines are left alone.
+    pub fn set_start_head(&mut self, on: bool) {
+        self.style.start_head = on;
+        let sel: Vec<Element> = self
+            .selected()
+            .into_iter()
+            .filter(|e| matches!(e.kind, Kind::Arrow { .. }) && e.style.start_head != on)
+            .cloned()
+            .collect();
+        if !sel.is_empty() {
+            self.doc.begin("Change Arrowheads");
+            for mut e in sel {
+                e.style.start_head = on;
                 self.doc.put(e);
             }
             self.commit();

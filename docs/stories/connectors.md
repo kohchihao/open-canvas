@@ -50,5 +50,14 @@ Geometry in `oc_model::connect` (8 tests), editor rules in `oc-ffi/src/editor/co
 - [x] Clicking anywhere on an elbow path selects it; the eraser and marquee work on it.
 - [x] Sketchy look works on both types; PNG export includes them.
 
+### C5 Arrowheads (Marcus, 8 Dec)
+- [x] Inspector "Arrowheads": End or Both. An arrow always has at least one head, so there is no
+      None (a line is the headless tool). Both draws a second head on the first segment, Clean
+      and Sketchy, straight and elbow, live and in PNG/SVG export; one undo step ("Change
+      Arrowheads"); with nothing selected it sets the next arrow. Stored as `style.start_head`
+      (left out when off, so older documents load unchanged).
+- [x] Excalidraw: arrows with heads at both ends keep both on import (no longer listed as
+      skipped); export writes `startArrowhead: "arrow"` for them.
+
 Tests: Rust unit tests for outline hits and routing; self-test binds, moves a shape, checks the
 arrow followed, undoes, and checks the binding after reopen.

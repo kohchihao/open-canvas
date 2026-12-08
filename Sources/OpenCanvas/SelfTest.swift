@@ -409,7 +409,17 @@ extension CanvasModel {
         let square = zip(pts, pts.dropFirst()).allSatisfy { abs($0.x - $1.x) < 0.01 || abs($0.y - $1.y) < 0.01 }
         check(state.hasArrowType && state.arrowType == .elbow && pts.count >= 3 && square && session.boundEnds() == 2,
               "Arrow type Elbow routes the arrow at right angles, still bound (\(pts.count) points)")
+        // Arrowheads: End or Both (an arrow never has none); one undo step, the route unchanged.
+        check(state.hasArrowheads && state.arrowheads == .end, "a new arrow has one head, at its end")
+        perform { session.setArrowheads(heads: .both) }
+        check(state.arrowheads == .both && state.undoLabel == "Change Arrowheads" && session.connectorPoints() == elbow,
+              "Arrowheads Both puts a head at each end (\(state.undoLabel ?? "-"))")
+        undo()
+        check(state.arrowheads == .end, "undo goes back to one head")
+        perform { session.setArrowheads(heads: .both) }
         perform { session.escape() }
+        // With nothing selected it sets the next arrow's heads: back to one for the pictures below.
+        perform { session.setArrowheads(heads: .end) }
         // An elbow arrow drawn from a shape's bottom edge leaves downwards, even toward a shape
         // below and to the side (Marcus, 7 Dec): down, across, down into the top.
         tool = .rectangle

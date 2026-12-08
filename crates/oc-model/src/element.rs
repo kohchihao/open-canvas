@@ -88,6 +88,9 @@ pub struct Style {
     /// Lines and arrows only.
     #[serde(default)]
     pub arrow_type: ArrowType,
+    /// Arrows only: a head at the start too (an arrow always has one at its end).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_head: bool,
     pub seed: u64,
 }
 
@@ -106,6 +109,7 @@ impl Default for Style {
             look: Look::Clean,
             corners: Corners::Round,
             arrow_type: ArrowType::Straight,
+            start_head: false,
             seed: 1,
         }
     }

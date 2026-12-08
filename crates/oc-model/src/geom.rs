@@ -107,6 +107,16 @@ pub fn arrowhead(points: &[Point], stroke_width: f64) -> Option<BezPath> {
     Some(p)
 }
 
+/// An arrow's heads: always one at the end, and one at the start when `start_head` is set.
+pub fn arrowheads(points: &[Point], stroke_width: f64, start_head: bool) -> Vec<BezPath> {
+    let mut heads: Vec<BezPath> = arrowhead(points, stroke_width).into_iter().collect();
+    if start_head {
+        let rev: Vec<Point> = points.iter().rev().copied().collect();
+        heads.extend(arrowhead(&rev, stroke_width));
+    }
+    heads
+}
+
 fn distance_to_path(path: &BezPath, p: Point) -> f64 {
     path.segments()
         .map(|s: PathSeg| s.nearest(p, 0.1).distance_sq)

@@ -106,18 +106,18 @@ pub fn build(e: &Element) -> Built {
         }
         Kind::Line { .. } | Kind::Arrow { .. } => {
             let pts = e.local_points();
-            let head = matches!(e.kind, Kind::Arrow { .. }).then(|| geom::arrowhead(&pts, sw)).flatten();
+            let heads = if matches!(e.kind, Kind::Arrow { .. }) { geom::arrowheads(&pts, sw, st.start_head) } else { Vec::new() };
             if st.look == Look::Sketchy && pts.len() >= 2 {
                 let o = rough::options(st.seed, sw, FillStyle::None);
                 push_rough(&mut prims, rough::polyline(&pts, o.clone()), &outline_pen, sw, stroke_color, fill_color);
-                if let Some(head) = &head {
+                for (i, head) in heads.iter().enumerate() {
                     let barbs: Vec<Point> = head.elements().iter().filter_map(end_point).collect();
-                    let o = rough::options(st.seed.wrapping_add(1), sw, FillStyle::None);
+                    let o = rough::options(st.seed.wrapping_add(1 + i as u64), sw, FillStyle::None);
                     push_rough(&mut prims, rough::polyline(&barbs, o), &pen(sw * 1.35), sw, stroke_color, fill_color);
                 }
             } else {
                 prims.push(Prim { path: geom::polyline(&pts), paint: Paint::Stroke(outline_pen), color: stroke_color });
-                if let Some(head) = head {
+                for head in heads {
                     prims.push(Prim { path: head, paint: Paint::Stroke(pen(sw)), color: stroke_color });
                 }
             }
@@ -309,6 +309,29 @@ mod tests {
         for p in head.elements().iter().filter_map(end_point) {
             assert!(p.x <= 120.01 && p.x > 90.0, "{p:?}");
         }
+    }
+
+    #[test]
+    fn both_heads_draw_a_head_at_each_end() {
+        let elbow = Kind::Arrow { points: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 80.0], [120.0, 80.0]] };
+        for look in [Look::Clean, Look::Sketchy] {
+            let one = build(&el(elbow.clone(), Style { look, ..Style::default() })).prims.len();
+            let two = build(&el(elbow.clone(), Style { look, start_head: true, ..Style::default() })).prims.len();
+            assert!(two > one, "{look:?}: {one} -> {two}");
+            // A line never gets heads, even with the flag set.
+            let line = Kind::Line { points: vec![[0.0, 0.0], [120.0, 80.0]] };
+            let a = build(&el(line.clone(), Style { look, ..Style::default() })).prims.len();
+            let b = build(&el(line, Style { look, start_head: true, ..Style::default() })).prims.len();
+            assert_eq!(a, b);
+        }
+        let pts = [Point::new(0.0, 0.0), Point::new(60.0, 0.0), Point::new(60.0, 80.0), Point::new(120.0, 80.0)];
+        let heads = geom::arrowheads(&pts, 2.0, true);
+        assert_eq!(heads.len(), 2);
+        // The start head sits on the first (horizontal) segment, its tip at the first point.
+        for p in heads[1].elements().iter().filter_map(end_point) {
+            assert!(p.x >= -0.01 && p.x < 30.0 && p.y.abs() < 10.0, "{p:?}");
+        }
+        assert_eq!(geom::arrowheads(&pts, 2.0, false).len(), 1);
     }
 
     #[test]

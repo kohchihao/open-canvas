@@ -206,6 +206,10 @@ fn convert(root: &Value) -> Imported {
             look: if roughness > 0.0 { Look::Sketchy } else { Look::Clean },
             corners: if v.get("roundness").is_some_and(|r| !r.is_null()) { Corners::Round } else { Corners::Sharp },
             arrow_type: ArrowType::Straight,
+            // Heads at both ends; an arrow with only a start head is flipped below.
+            start_head: ty == "arrow"
+                && v.get("startArrowhead").is_some_and(|h| !h.is_null())
+                && v.get("endArrowhead").is_some_and(|h| !h.is_null()),
             seed: v.get("seed").and_then(Value::as_u64).unwrap_or(1).max(1),
         };
         let rect = Rect::new(0.0, 0.0, f(v, "width", 0.0).abs(), f(v, "height", 0.0).abs());
@@ -225,9 +229,6 @@ fn convert(root: &Value) -> Imported {
             "arrow" => {
                 let start = v.get("startArrowhead").is_some_and(|h| !h.is_null());
                 let end = v.get("endArrowhead").is_some_and(|h| !h.is_null());
-                if start && end {
-                    skip("arrowheads at the start of arrows (kept the end one)");
-                }
                 for k in ["startArrowhead", "endArrowhead"] {
                     if s(v, k).is_some_and(|h| h != "arrow") {
                         skip("arrowhead shapes other than an arrow (drawn as arrows)");
@@ -547,7 +548,8 @@ pub fn export(elements: &[Element], mut file: impl FnMut(&str) -> Option<(String
                 };
                 m.insert("startBinding".into(), b(&e.start_binding));
                 m.insert("endBinding".into(), b(&e.end_binding));
-                m.insert("startArrowhead".into(), Value::Null);
+                let start_head = arrow && e.style.start_head;
+                m.insert("startArrowhead".into(), if start_head { json!("arrow") } else { Value::Null });
                 m.insert("endArrowhead".into(), if arrow { json!("arrow") } else { Value::Null });
                 m.insert("elbowed".into(), json!(elbow));
                 if elbow {
@@ -740,6 +742,43 @@ mod tests {
         let a = back.elements.iter().find(|e| e.id == "a1").unwrap();
         assert_eq!(a.world_points(), vec![Point::new(305.0, 150.0), Point::new(495.0, 150.0)]);
         assert_eq!(a.end_binding.as_ref().unwrap().element_id, "e1");
+    }
+
+    #[test]
+    fn arrowheads_at_both_ends_round_trip() {
+        let arrow = |id: &str, start: &str, end: &str| {
+            format!(
+                r##"{{"id":"{id}","type":"arrow","x":0,"y":0,"width":100,"height":0,"angle":0,"strokeColor":"#1e1e1e",
+                "backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":0,
+                "opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":3,"points":[[0,0],[100,0]],
+                "startArrowhead":{start},"endArrowhead":{end}}}"##
+            )
+        };
+        let doc = format!(
+            r#"{{"type":"excalidraw","version":2,"elements":[{},{},{}]}}"#,
+            arrow("both", "\"arrow\"", "\"arrow\""),
+            arrow("end", "null", "\"arrow\""),
+            arrow("start", "\"arrow\"", "null"),
+        );
+        let i = import(doc.as_bytes()).unwrap();
+        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        assert!(get(&i, "both").style.start_head);
+        assert!(!get(&i, "end").style.start_head);
+        // Only a start head: flipped, so the one head is at the end.
+        let s = get(&i, "start");
+        assert!(!s.style.start_head);
+        assert_eq!(s.world_points(), vec![Point::new(100.0, 0.0), Point::new(0.0, 0.0)]);
+        // Export writes both heads back, and the round trip keeps them.
+        let out: Value = serde_json::from_str(&export(&i.elements, |_| None)).unwrap();
+        let heads = |id: &str| {
+            let e = out["elements"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap();
+            (e["startArrowhead"].clone(), e["endArrowhead"].clone())
+        };
+        assert_eq!(heads("both"), (json!("arrow"), json!("arrow")));
+        assert_eq!(heads("end"), (Value::Null, json!("arrow")));
+        let back = import(out.to_string().as_bytes()).unwrap();
+        assert!(get(&back, "both").style.start_head);
+        assert!(!get(&back, "end").style.start_head);
     }
 
     #[test]
