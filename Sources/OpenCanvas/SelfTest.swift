@@ -679,8 +679,10 @@ extension CanvasModel {
         undo()
         // Real Excalidraw output (crates/oc-ffi/tests/fixtures, from Marcus): what excalidraw.com puts
         // on the clipboard, pasted with ⌘V, and a file it saved, opened with Import….
-        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../crates/oc-ffi/tests/fixtures").standardized
+        // $OC_FIXTURES, or crates/oc-ffi/tests/fixtures under the working folder (the app carries
+        // no build paths).
+        let fixtures = ProcessInfo.processInfo.environment["OC_FIXTURES"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("crates/oc-ffi/tests/fixtures")
         if let realClip = try? String(contentsOf: fixtures.appendingPathComponent("clipboard.json"), encoding: .utf8) {
             cpb.clearContents()
             cpb.setString(realClip, forType: .string)
@@ -691,7 +693,7 @@ extension CanvasModel {
             check(realPasted == 49, "⌘V of a real excalidraw.com copy adds all its shapes (\(realPasted), want 49)")
             undo()
         } else {
-            check(false, "the Excalidraw fixtures are at \(fixtures.path)")
+            check(false, "the Excalidraw fixtures are at \(fixtures.path) (set OC_FIXTURES to crates/oc-ffi/tests/fixtures)")
         }
         let realFile = fixtures.appendingPathComponent("mezastar.excalidraw")
         let here2 = canvasId

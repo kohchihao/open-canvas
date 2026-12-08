@@ -37,7 +37,7 @@ No Xcode project: Cargo + SwiftPM + `build.sh`. Status: M1 canvas editor done (d
 ./build.sh --clean
 cargo run --release -p oc-render --example headless [/out/dir]   # offscreen GPU bench + PNGs
 open -W -n ~/Applications/OpenCanvas.app --args --bench /path/out.txt   # in-app pan + pen benchmarks, then quits
-OPENCANVAS_STORE=/tmp/t.sqlite open -W -n --env OPENCANVAS_STORE=/tmp/t.sqlite ~/Applications/OpenCanvas.app --args --selftest /out/dir
+open -W -n --env OPENCANVAS_STORE=/tmp/t.sqlite --env OC_FIXTURES=$PWD/crates/oc-ffi/tests/fixtures ~/Applications/OpenCanvas.app --args --selftest /out/dir
     # drives every tool with synthetic events, exports PNGs, quits; then --selftest-verify /out/dir on the same store checks the reopen
 --appearance light|dark   # force a look (snapshots)
 ```

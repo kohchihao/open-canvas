@@ -129,7 +129,9 @@ OPENCANVAS_STORE=/tmp/oc-test.sqlite ~/Applications/OpenCanvas.app/Contents/MacO
 OPENCANVAS_STORE=/tmp/oc-test.sqlite ~/Applications/OpenCanvas.app/Contents/MacOS/OpenCanvas --selftest-verify /tmp/oc-test
 ```
 
-Results are in `/tmp/oc-test/selftest.txt`, with PNG snapshots beside it.
+Run them from the repository folder: the self-test reads the Excalidraw fixtures from
+`crates/oc-ffi/tests/fixtures` there (or from `$OC_FIXTURES`). Results are in
+`/tmp/oc-test/selftest.txt`, with PNG snapshots beside it.
 
 Benchmarks: `cargo run --release -p oc-render --example headless` (offscreen GPU), and
 `--bench out.txt` on the app (needs the window visible). `OC_TRACE=1` prints per-frame timings.

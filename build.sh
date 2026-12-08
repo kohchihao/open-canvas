@@ -30,6 +30,10 @@ copy_if_changed() {
   cmp -s "$1" "$2" || cp "$1" "$2"
 }
 
+# Keep this Mac's paths (home folder, project folder) out of the shipped binary.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup --remap-path-prefix=$here=/src"
+swift_maps=(-Xswiftc -file-prefix-map -Xswiftc "$here=/src")
+
 echo "rust core"
 generated=$(mktemp -d)
 cargo build --release -p oc-ffi --lib --quiet
@@ -45,7 +49,7 @@ bin="$scratch/$config/$name"
 # SwiftPM does not track the Rust archive, so force a relink when it changed.
 [[ -f "$bin" && "$rust_lib.a" -nt "$bin" ]] && rm -f "$bin"
 build_log=$(mktemp)
-if ! swift build -c "$config" --product "$name" --scratch-path "$scratch" > "$build_log" 2>&1; then
+if ! swift build -c "$config" --product "$name" --scratch-path "$scratch" "${swift_maps[@]}" > "$build_log" 2>&1; then
   grep -E "error|warning:" "$build_log" | grep -v "^\[" || tail -40 "$build_log"
   rm -f "$build_log"
   echo "build failed"
