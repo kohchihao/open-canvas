@@ -19,6 +19,26 @@ struct OpenCanvasApp: App {
         }
         .defaultSize(width: 1280, height: 800)
         .commands { EditorCommands(model: model) }
+        // Closing the window keeps OpenCanvas running for agents; this item brings it back.
+        MenuBarExtra("OpenCanvas", systemImage: "scribble.variable") {
+            MenuBarMenu(model: model)
+        }
+    }
+}
+
+/// The menu bar item's menu: OpenCanvas keeps serving agents with its window closed.
+struct MenuBarMenu: View {
+    let model: CanvasModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Open OpenCanvas") {
+            if !model.showMainWindow() { openWindow(id: "main") }
+            NSApp.activate()
+        }
+        Divider()
+        Button("Quit OpenCanvas") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
     }
 }
 
@@ -33,10 +53,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        model.startAgents()
+    }
+
+    /// The app stays in the menu bar with its window closed, so agents can reach it.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// A Dock click (or `open` on the running app) with the window closed brings it back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { model.showMainWindow() }
+        return true
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         model.canvasView?.commitText()
+        model.session.stopAgentServer()
         model.session.shutdown()
     }
 }

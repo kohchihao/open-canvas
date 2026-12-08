@@ -598,10 +598,31 @@ impl Editor {
             changed.retain(|c| c.id != e.id);
             changed.push(e);
         }
+        // A box's label (a text grouped with it, centred inside) keeps its place in the box.
+        let ids: Vec<String> = changed.iter().map(|e| e.id.clone()).collect();
+        let mut labels: Vec<Element> = Vec::new();
+        for e in changed.iter().filter(|e| !e.group_ids.is_empty() && !e.is_connector() && !matches!(e.kind, Kind::Text { .. })) {
+            let Some(old) = self.doc.scene.get(&e.id) else { continue };
+            let (oc, nc) = (old.center(), e.center());
+            if (oc.x - nc.x).abs() < 1e-9 && (oc.y - nc.y).abs() < 1e-9 {
+                continue;
+            }
+            let old_box = old.transform().transform_rect_bbox(old.local_rect());
+            for t in self.doc.scene.live() {
+                if ids.contains(&t.id) || !matches!(t.kind, Kind::Text { .. }) || !t.group_ids.iter().any(|g| e.group_ids.contains(g)) {
+                    continue;
+                }
+                if old_box.contains(t.center()) {
+                    let mut t = t.clone();
+                    t.x += nc.x - oc.x;
+                    t.y += nc.y - oc.y;
+                    labels.push(t);
+                }
+            }
+        }
         // Apply.
         self.doc.begin(label);
-        let ids: Vec<String> = changed.iter().map(|e| e.id.clone()).collect();
-        for e in changed {
+        for e in changed.into_iter().chain(labels) {
             self.doc.put(e);
         }
         for (fid, dx, dy) in &moved_frames {
@@ -897,6 +918,20 @@ mod tests {
         }
         assert_eq!(e.doc.scene.live().count(), 0);
         assert_eq!(e.doc.undo_label(), None);
+    }
+
+    #[test]
+    fn a_moved_box_takes_its_label_along() {
+        let mut e = ed();
+        let added = e.agent_add(json!([{"type": "rectangle", "ref": "a", "x": 0, "y": 0, "label": "Client"}]).as_array().unwrap(), "Added by Claude Code").unwrap();
+        let a = added.refs["a"].clone();
+        e.agent_update(json!([{"id": a, "x": 200, "y": 100}]).as_array().unwrap(), "Changed by Claude Code").unwrap();
+        let t = e.doc.scene.live().find(|x| matches!(&x.kind, Kind::Text { text, .. } if text == "Client")).unwrap().clone();
+        let b = get(&e, &a);
+        assert!((t.center().x - b.center().x).abs() < 0.01 && (t.center().y - b.center().y).abs() < 0.01);
+        e.undo();
+        let t = e.doc.scene.live().find(|x| matches!(&x.kind, Kind::Text { text, .. } if text == "Client")).unwrap().clone();
+        assert!((t.center().x - get(&e, &a).center().x).abs() < 0.01, "one step: undo puts both back");
     }
 
     #[test]

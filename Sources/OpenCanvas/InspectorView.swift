@@ -30,10 +30,14 @@ struct InspectorView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Space.l)
-                // Room for the agent activity card (M3).
                 .padding(.bottom, Space.xl)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // The latest agent change sits under the sections, always in view.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                AgentActivityCard(model: model, palette: p)
+                    .padding(.horizontal, Space.s)
+            }
             .scrollIndicators(.automatic)
             // Scroll views extend under the window's top bar, and their top edge effect is an
             // AppKit backdrop view: it covered the header and took the Hide button's clicks. The

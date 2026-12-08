@@ -3,7 +3,7 @@
 Offline, local-first Excalidraw-style whiteboard for macOS 26+ on Apple Silicon. Rust core
 (document, hand-drawn geometry, vello rendering) behind a UniFFI bridge, SwiftUI/AppKit shell.
 No Xcode project: Cargo + SwiftPM + `build.sh`. Status: M1 canvas editor done (docs/stories/M1.md, numbers in docs/RESULTS.md); M2 library
-(sidebar, Spaces, home, Focus Mode) in docs/stories/M2-status.md; connectors (binding, following, elbow arrows) in docs/stories/connectors.md; M3 Features (grid snap, export selection, groups, images, sticky notes, frames, SVG/Excalidraw; done) in docs/stories/M3.md; M4 is agents and MCP (next); backlog in docs/stories/backlog.md.
+(sidebar, Spaces, home, Focus Mode) in docs/stories/M2-status.md; connectors (binding, following, elbow arrows) in docs/stories/connectors.md; M3 Features (grid snap, export selection, groups, images, sticky notes, frames, SVG/Excalidraw; done) in docs/stories/M3.md; M4 agents and MCP (`ocanvas`, done) in docs/stories/M4.md; backlog in docs/stories/backlog.md.
 
 ## Layout
 
@@ -19,10 +19,14 @@ No Xcode project: Cargo + SwiftPM + `build.sh`. Status: M1 canvas editor done (d
   text chunks (`export.rs`), SVG export as a third `Painter` (`svg.rs`).
   `examples/headless.rs` is the offscreen GPU benchmark + PNG export check.
 - `crates/oc-ffi` — `editor.rs` (+ `editor/tests.rs`, `editor/connect.rs` binding and following,
-  `editor/group.rs`, `editor/frames.rs`): the whole editor in Rust (tools, camera, gestures,
+  `editor/group.rs`, `editor/frames.rs`, `editor/agent.rs` agent add/update/delete with validation): the whole editor in Rust (tools, camera, gestures,
   selection, handles, clipboard, text edit state). `session.rs`: the UniFFI surface (`CanvasSession`)
-  wrapping editor + renderer + store. `excalidraw.rs`: .excalidraw import/export. Built as `libopencanvas_core.{a,dylib}`, plus `uniffi-bindgen`.
-- `Sources/OpenCanvas` — SwiftUI app: `CanvasView.swift` (CAMetalLayer view, input, NSTextView text
+  wrapping editor + renderer + store; `session/agent.rs`: the agent socket server (0600, same UID,
+  JSON lines) and tool dispatch. `excalidraw.rs`: .excalidraw import/export. Built as `libopencanvas_core.{a,dylib}`, plus `uniffi-bindgen`.
+- `crates/oc-agent` — agent protocol (`proto.rs`, socket path), tool list and schemas (`tools.rs`),
+  blocking client that launches the app (`client.rs`), stdio MCP server on rmcp (`mcp.rs`), and the
+  `ocanvas` binary (CLI + `ocanvas mcp`), bundled as `OpenCanvas.app/Contents/MacOS/ocanvas`.
+- `Sources/OpenCanvas` — SwiftUI app: `Agents.swift` (agent polling, inspector card, menu-bar reopen), `CanvasView.swift` (CAMetalLayer view, input, NSTextView text
   overlay), `CanvasModel` (session, frame loop, benchmarks), `EditorView` (glass tool + zoom capsules),
   `InspectorView`, `Library.swift` (sidebar + library commands), `SpacePager.swift` and
   `IconPicker.swift` (adapted from OpenBoard, MIT), `HomeView.swift` (Space home cards), `Theme.swift` (mockup palette, fonts, floating capsule/panel style, SVG icon paths), `Tools.swift` (tool slots, keys, tooltips, swatches), `Images.swift` (ImageIO decode, insert),
@@ -55,3 +59,5 @@ Swift tools 6.2 (Swift 6 language mode everywhere, app target uses `.defaultIsol
 - `OC_TRACE=1` prints per-frame acquire / vello / blit / present timings to stderr.
 - Editor behaviour lives in `editor.rs` and is unit-tested there; Swift forwards events and polls `state_version`.
 - `OPENCANVAS_STORE` points the app at another library file; tests and the self-test never touch the real one.
+  The agent socket is `$OPENCANVAS_SOCKET`, else the store path + `.sock`; `ocanvas` with either set starts a separate instance.
+- Closing the window doesn't quit (menu bar item); the self-test quits with `NSApp.terminate`.

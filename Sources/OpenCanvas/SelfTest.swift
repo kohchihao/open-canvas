@@ -406,11 +406,64 @@ extension CanvasModel {
         check(canvasId == first && session.elementCount() == shapes, "⌃1 goes back to the first Space and its last canvas")
         await pause(300)
         export(dir, "sidebar")
+        await agentChecks(check, dir: dir)
+        // Closing the window keeps the app (and the agent socket) running; reopening brings it back.
+        let window = canvasView?.window
+        window?.performClose(nil)
+        await pause(600)
+        let closed = window?.isVisible == false
+        let served = agentSocket.flatMap { agentSocketCall(path: $0, line: #"{"v":1,"id":7,"method":"hello","params":{}}"#) }?.contains("\"protocol\":1") == true
+        // What a Dock click sends (SwiftUI's app delegate passes it on to ours).
+        _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
+        await pause(1000)
+        check(closed && served && canvasView?.window?.isVisible == true && session.elementCount() == shapes,
+              "closing the window keeps the app serving agents; the Dock icon brings the window back (closed \(closed), served \(served), back \(canvasView?.window?.isVisible == true), \(session.elementCount()) of \(shapes) shapes)")
         let report = log.joined(separator: "\n") + "\n"
         try? report.write(toFile: "\(dir)/selftest.txt", atomically: true, encoding: .utf8)
         print(report)
         await pause(300)
         NSApp.terminate(nil)
+    }
+
+    /// An agent draws through the real socket: one labelled step, the inspector card, Undo Edit, ⌘Z.
+    private func agentChecks(_ check: (Bool, String) -> Void, dir: String) async {
+        guard let path = agentSocket else {
+            check(false, "the app serves agents on a socket")
+            return
+        }
+        let before = session.elementCount()
+        let add = #"{"v":1,"id":1,"client":"claude-code","method":"add_elements","params":{"elements":[{"type":"rectangle","ref":"a","x":-400,"y":-300,"label":"Agent"},{"type":"ellipse","ref":"b","x":-100,"y":-300},{"type":"arrow","start":{"ref":"a"},"end":{"ref":"b"}}]}}"#
+        let call = { (line: String) async -> String in
+            await Task.detached { agentSocketCall(path: path, line: line) ?? "" }.value
+        }
+        let answer = await call(add)
+        await pause(400)
+        check(answer.contains("\"ids\"") && session.elementCount() == before + 4
+              && state.undoLabel == "Added by Claude Code" && agentActivity.first?.label == "Added by Claude Code",
+              "an agent adds a labelled box, an ellipse and a bound arrow through the socket as one step (\(state.undoLabel ?? "-"))")
+        // The window's chrome (the canvas itself is a Metal layer and comes out empty).
+        if let content = canvasView?.window?.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/agent-card.png"))
+        }
+        let pressed = await pressInspector("Undo Edit")
+        check(pressed && session.elementCount() == before && agentActivity.first?.canUndo == false,
+              "the inspector card's Undo Edit takes the agent's edit back")
+        let bad = await call(#"{"v":1,"id":2,"method":"add_elements","params":{"elements":[{"type":"blob"}]}}"#)
+        check(bad.contains("invalid_params") && bad.contains("elements[0].type"), "a bad agent request gets a clear error")
+        let again = await call(add)
+        let refs = (try? JSONSerialization.jsonObject(with: Data(again.utf8)) as? [String: Any])
+            .flatMap { $0["result"] as? [String: Any] }.flatMap { $0["refs"] as? [String: String] } ?? [:]
+        let a = refs["a"] ?? "", b = refs["b"] ?? ""
+        _ = await call(##"{"v":1,"id":3,"client":"claude-code","method":"update_elements","params":{"updates":[{"id":"\##(a)","y":-200,"fill":"#ffec99"}]}}"##)
+        await pause(300)
+        let changed = state.undoLabel == "Changed by Claude Code" && agentActivity.first?.summary == "Changed 1 shape"
+        _ = await call(#"{"v":1,"id":4,"client":"claude-code","method":"delete_elements","params":{"ids":["\#(b)"]}}"#)
+        await pause(300)
+        check(changed && state.undoLabel == "Deleted by Claude Code" && session.elementCount() == before + 3 && agentActivity.count >= 4,
+              "an agent's change and delete are their own labelled steps, listed in History (\(agentActivity.count))")
+        undo(); undo(); undo()
+        check(session.elementCount() == before, "⌘Z undoes an agent's whole edit, one call at a time")
     }
 
     /// Connectors on the (empty) second canvas: bind, follow a moved shape, undo, elbow.

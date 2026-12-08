@@ -140,10 +140,16 @@ fn unreachable(path: &Path, e: &std::io::Error) -> CallError {
 fn launch_app() -> Result<(), CallError> {
     let mut cmd = std::process::Command::new("/usr/bin/open");
     cmd.arg("-g");
+    let mut other_library = false;
     for var in ["OPENCANVAS_STORE", "OPENCANVAS_SOCKET"] {
         if let Ok(v) = std::env::var(var) {
             cmd.arg("--env").arg(format!("{var}={v}"));
+            other_library = true;
         }
+    }
+    // Another library is another instance: the one already running serves its own library.
+    if other_library {
+        cmd.arg("-n");
     }
     match own_bundle() {
         Some(app) => cmd.arg(app),
