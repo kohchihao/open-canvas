@@ -304,7 +304,8 @@ extension CanvasModel {
 
         // Style the rectangle: click its edge, hachure fill in sand, indigo stroke.
         await click(CGPoint(x: 160, y: 230))
-        check(state.selectionCount == 1, "click selects a shape")
+        // "Client" was typed into the rectangle, so it is its label: the click takes both.
+        check(state.selectionCount == 2, "click selects a shape, with the label typed into it (\(state.selectionCount))")
         perform { session.setFillColor(hex: "#f6e2a4") }
         perform { session.setFillStyle(fill: .hachure) }
         perform { session.setStrokeColor(hex: "#5a63d8") }
@@ -464,6 +465,23 @@ extension CanvasModel {
               "an agent's change and delete are their own labelled steps, listed in History (\(agentActivity.count))")
         undo(); undo(); undo()
         check(session.elementCount() == before, "⌘Z undoes an agent's whole edit, one call at a time")
+        // Labels: wrapped in their box, re-fitted when it narrows, read back on the box, deleted with it.
+        let boxed = await call(#"{"v":1,"id":5,"client":"claude-code","method":"add_elements","params":{"elements":[{"type":"rectangle","ref":"a","x":-400,"y":-300,"width":300,"label":"oc-model: elements, undo history"}]}}"#)
+        let box = (try? JSONSerialization.jsonObject(with: Data(boxed.utf8)) as? [String: Any])
+            .flatMap { $0["result"] as? [String: Any] }.flatMap { $0["refs"] as? [String: String] }?["a"] ?? ""
+        _ = await call(##"{"v":1,"id":6,"client":"claude-code","method":"update_elements","params":{"updates":[{"id":"\##(box)","width":140,"height":100}]}}"##)
+        let read = await call(#"{"v":1,"id":7,"method":"get_canvas","params":{}}"#)
+        let els = (try? JSONSerialization.jsonObject(with: Data(read.utf8)) as? [String: Any])
+            .flatMap { $0["result"] as? [String: Any] }.flatMap { $0["elements"] as? [[String: Any]] } ?? []
+        let mine = els.first { ($0["id"] as? String) == box }
+        let labelId = mine?["label_id"] as? String ?? ""
+        let shot = (try? session.pngData(options: PngOptions(selectionOnly: false, scale: 1, background: false, dark: false, embedScene: false))) != nil
+        _ = await call(##"{"v":1,"id":8,"client":"claude-code","method":"delete_elements","params":{"ids":["\##(box)"]}}"##)
+        await pause(300)
+        check(mine?["label"] as? String == "oc-model: elements, undo history" && !labelId.isEmpty
+              && !els.contains { ($0["id"] as? String) == labelId } && shot && session.elementCount() == before,
+              "an agent's box label reads back on the box, re-fits when it narrows, and goes with the box")
+        undo(); undo(); undo()
     }
 
     /// Connectors on the (empty) second canvas: bind, follow a moved shape, undo, elbow.

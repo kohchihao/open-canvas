@@ -138,8 +138,8 @@ fn unwrap_png_payload(t: &str) -> Option<String> {
 
 /// Re-measures a text in Inter, keeping the side it is aligned to.
 fn remeasure(e: &mut Element) {
-    if let Kind::Text { text, font_size, align } = &e.kind {
-        let t = text::layout(text, *font_size, *align);
+    if let Kind::Text { text, font_size, align, wrap } = &e.kind {
+        let t = text::layout_wrapped(text, *font_size, *align, *wrap);
         match align {
             TextAlign::Center => e.x += (e.width - t.width) / 2.0,
             TextAlign::Right => e.x += e.width - t.width,
@@ -261,7 +261,7 @@ fn convert(root: &Value) -> Imported {
                     Some("right") => TextAlign::Right,
                     _ => TextAlign::Left,
                 };
-                Kind::Text { text: body, font_size: size, align }
+                Kind::Text { text: body, font_size: size, align, wrap: None }
             }
             "image" => match s(v, "fileId") {
                 Some(id) if have_file.contains(id) => Kind::Image { file_id: id.to_string() },
@@ -353,16 +353,8 @@ fn convert(root: &Value) -> Imported {
             out[ci].style.stroke = t.style.stroke.clone();
             continue;
         }
-        if let Kind::Text { text, font_size, align } = &mut t.kind {
-            *align = TextAlign::Center;
-            let l = text::layout(text, *font_size, TextAlign::Center);
-            let c = out[ci].transform() * Point::new(out[ci].width / 2.0, out[ci].height / 2.0);
-            t.x = c.x - l.width / 2.0;
-            t.y = c.y - l.height / 2.0;
-            t.width = l.width;
-            t.height = l.height;
-            t.angle = out[ci].angle;
-        }
+        // Wrapped to fit inside, as Excalidraw does.
+        crate::editor::labels::fit_label(&out[ci], &mut t);
         let g = new_id();
         t.group_ids = out[ci].group_ids.clone();
         t.group_ids.insert(0, g.clone());
@@ -573,7 +565,7 @@ pub fn export(elements: &[Element], mut file: impl FnMut(&str) -> Option<(String
                 m.insert("lastCommittedPoint".into(), Value::Null);
                 out.push(Value::Object(m));
             }
-            Kind::Text { text: body, font_size, align } => {
+            Kind::Text { text: body, font_size, align, .. } => {
                 let mut m = base(e, "text", &bound);
                 text_fields(&mut m, body, *font_size, *align, None);
                 out.push(Value::Object(m));

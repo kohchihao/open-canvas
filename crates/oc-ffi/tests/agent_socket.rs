@@ -48,7 +48,11 @@ fn an_agent_draws_changes_and_undoes_through_the_socket() {
     // Read it back.
     let canvas = c.call("get_canvas", json!({})).unwrap();
     let els = canvas["elements"].as_array().unwrap();
-    assert_eq!(els.len(), 4);
+    // The label reads back on its box, not as a shape of its own.
+    assert_eq!(els.len(), 3);
+    let boxed = els.iter().find(|e| e["id"] == json!(a)).unwrap();
+    assert_eq!(boxed["label"], "Client");
+    assert!(boxed["label_id"].is_string() && boxed.get("group_ids").is_none(), "{boxed}");
     let arrow = els.iter().find(|e| e["type"] == "arrow").unwrap();
     assert_eq!(arrow["start"], json!(a));
     assert_eq!(arrow["arrowheads"], "both");
@@ -56,8 +60,12 @@ fn an_agent_draws_changes_and_undoes_through_the_socket() {
     // Change and delete, each one step.
     c.call("update_elements", json!({"updates": [{"id": a, "x": 0, "y": 200, "fill": "#a5d8ff"}]})).unwrap();
     assert_eq!(session.state().undo_label.as_deref(), Some("Changed by Claude Code"));
+    // A new label through update, then delete: the box takes its label along.
+    c.call("update_elements", json!({"updates": [{"id": a, "label": "Web client"}]})).unwrap();
+    let canvas = c.call("get_canvas", json!({})).unwrap();
+    assert!(canvas["elements"].as_array().unwrap().iter().any(|e| e["label"] == "Web client"));
     c.call("delete_elements", json!({"ids": [a]})).unwrap();
-    assert_eq!(session.element_count(), 3);
+    assert_eq!(session.element_count(), 2);
 
     // Errors come back with a code and say where.
     match c.call("add_elements", json!({"elements": [{"type": "rectangle", "fill": "blue"}]})) {
@@ -76,10 +84,11 @@ fn an_agent_draws_changes_and_undoes_through_the_socket() {
         other => panic!("{other:?}"),
     }
 
-    // Undo Edit takes back exactly the agent's last step; ⌘Z the one before.
+    // Undo Edit takes back exactly the agent's last step; ⌘Z the ones before.
     assert!(session.undo_agent_edit());
     assert_eq!(session.element_count(), 4);
     assert!(!session.agent_activity()[0].can_undo);
+    session.undo();
     session.undo();
     session.undo();
     assert_eq!(session.element_count(), 0);

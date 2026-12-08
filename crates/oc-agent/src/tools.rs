@@ -48,8 +48,8 @@ fn element_spec() -> Value {
         "height": {"type": "number", "description": "Default 80 (boxes), 200 (sticky), 300 (frame)."},
         "angle": {"type": "number", "description": "Rotation in radians, clockwise."},
         "text": {"type": "string", "description": "Text of a text or sticky note."},
-        "label": {"type": "string", "description": "Rectangle, ellipse, diamond: text centred in the shape, grouped with it."},
-        "font_size": {"type": "number", "description": "Text size; default 20 (text), 14 (labels), 13 (sticky)."},
+        "label": {"type": "string", "description": "Rectangle, ellipse, diamond: text centred in the shape and wrapped to fit it; it moves, resizes and is deleted with the shape."},
+        "font_size": {"type": "number", "description": "Text size; default 20 (text), 14 (a box's label), 13 (sticky)."},
         "align": {"type": "string", "enum": ["left", "center", "right"]},
         "name": {"type": "string", "description": "Frame title."},
         "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
@@ -69,6 +69,10 @@ fn update_spec() -> Value {
     props.remove("type");
     props.remove("ref");
     props.insert("id".into(), json!({"type": "string"}));
+    props.insert(
+        "label".into(),
+        json!({"type": ["string", "null"], "description": "Rectangle, ellipse, diamond: sets, changes or (null or \"\") removes the shape's label."}),
+    );
     json!({"type": "object", "properties": props, "required": ["id"]})
 }
 
@@ -103,7 +107,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "get_canvas",
-            description: "Returns a canvas's shapes as compact JSON (defaults left out): id, type, x, y, width, height, text, style, points and bindings of arrows, groups, frames. Coordinates are canvas units; y grows downwards.",
+            description: "Returns a canvas's shapes as compact JSON (defaults left out): id, type, x, y, width, height, text, style, points and bindings of arrows, groups, frames. A box's label comes as its `label` (and `label_id`), not as a separate text. Coordinates are canvas units; y grows downwards.",
             schema: json!({"type": "object", "properties": {"canvas_id": canvas_id()}}),
             writes: false,
         },
@@ -124,7 +128,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "update_elements",
-            description: "Changes shapes by id, as one undo step: position, size, text, label-free style fields, frame name, points, arrowheads, arrow type, lock. Arrows bound to moved shapes follow.",
+            description: "Changes shapes by id, as one undo step: position, size, text, a box's `label`, style, frame name, points, arrowheads, arrow type, lock. Arrows bound to moved shapes follow; labels re-fit their box.",
             schema: json!({"type": "object", "properties": {
                 "canvas_id": canvas_id(),
                 "updates": {"type": "array", "items": update_spec(), "minItems": 1, "maxItems": 2000}
@@ -133,7 +137,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "delete_elements",
-            description: "Deletes shapes by id, as one undo step. Arrows attached to them stay, unattached.",
+            description: "Deletes shapes by id, as one undo step; a box goes with its label. Arrows attached to them stay, unattached.",
             schema: json!({"type": "object", "properties": {
                 "canvas_id": canvas_id(),
                 "ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}

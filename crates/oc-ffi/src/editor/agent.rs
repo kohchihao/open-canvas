@@ -265,16 +265,14 @@ impl Editor {
                     e.locked = f.bool("locked")?.unwrap_or(false);
                     if let Some(t) = f.str("label")?.filter(|t| !t.trim().is_empty()) {
                         let size = f.size("font_size")?.unwrap_or(super::FONT_SIZES[0]);
-                        let (tw, th) = text_kind_size(t, size, TextAlign::Center);
-                        let c = e.center();
                         let ts = Style { fill_style: FillStyle::None, seed: self.agent_seed(), ..style };
                         let mut te = Element::new(
-                            Kind::Text { text: t.to_string(), font_size: size, align: TextAlign::Center },
-                            Rect::from_center_size(c, (tw, th)),
+                            Kind::Text { text: t.to_string(), font_size: size, align: TextAlign::Center, wrap: None },
+                            Rect::from_center_size(e.center(), (1.0, 1.0)),
                             ts,
                             String::new(),
                         );
-                        te.angle = angle;
+                        super::labels::fit_label(&e, &mut te);
                         let g = oc_model::element::new_id();
                         e.group_ids.push(g.clone());
                         te.group_ids.push(g);
@@ -289,7 +287,7 @@ impl Editor {
                     let size = f.size("font_size")?.unwrap_or(super::FONT_SIZES[1]);
                     let align = f.one_of("align", ALIGNS)?.unwrap_or(TextAlign::Left);
                     let (tw, th) = text_kind_size(t, size, align);
-                    let mut e = Element::new(Kind::Text { text: t.to_string(), font_size: size, align }, Rect::new(x, y, x + tw, y + th), style, String::new());
+                    let mut e = Element::new(Kind::Text { text: t.to_string(), font_size: size, align, wrap: None }, Rect::new(x, y, x + tw, y + th), style, String::new());
                     e.angle = angle;
                     e.locked = f.bool("locked")?.unwrap_or(false);
                     shapes.push((r, e));
@@ -455,6 +453,8 @@ impl Editor {
         let mut changed: Vec<Element> = Vec::new();
         let mut rebind: Vec<(String, Option<Option<String>>, Option<Option<String>>)> = Vec::new();
         let mut moved_frames: Vec<(String, f64, f64)> = Vec::new();
+        // Boxes whose label changes: new words (None: remove it) and an optional size.
+        let mut relabel: Vec<(String, Option<String>, Option<f64>)> = Vec::new();
         for (i, u) in updates.iter().enumerate() {
             let f = Fields::new(u, format!("updates[{i}]"))?;
             let id = f.str("id")?.ok_or_else(|| f.err("id", "missing"))?;
@@ -464,7 +464,7 @@ impl Editor {
                 .cloned()
                 .or_else(|| self.doc.scene.get(id).filter(|e| !e.is_deleted).cloned())
                 .ok_or_else(|| ApiError::not_found(format!("updates[{i}].id: no shape with id \"{id}\" on this canvas")))?;
-            for k in ["type", "ref", "label"] {
+            for k in ["type", "ref"] {
                 if f.has(k) {
                     return Err(f.err(k, "can't be changed; delete the shape and add a new one"));
                 }
@@ -519,7 +519,10 @@ impl Editor {
                 }
             }
             match &mut e.kind {
-                Kind::Text { text: t, font_size, align } => {
+                Kind::Text { text: t, font_size, align, wrap } => {
+                    if f.has("label") {
+                        return Err(f.err("label", "a text has `text`; `label` is for boxes"));
+                    }
                     for k in ["width", "height"] {
                         if f.has(k) {
                             return Err(f.err(k, "a text's size follows its words and font_size"));
@@ -538,7 +541,8 @@ impl Editor {
                     if let Some(a) = f.one_of("align", ALIGNS)? {
                         *align = a;
                     }
-                    let (w, h) = text_kind_size(t, *font_size, *align);
+                    let l = text::layout_wrapped(t, *font_size, *align, *wrap);
+                    let (w, h) = (l.width.max(1.0), l.height.max(1.0));
                     if *align == TextAlign::Center && !f.has("x") && !f.has("y") {
                         e.x = c.x - w / 2.0;
                         e.y = c.y - h / 2.0;
@@ -585,10 +589,24 @@ impl Editor {
                     if let Some(h) = f.size("height")? {
                         e.height = h;
                     }
-                    for k in ["text", "font_size", "align", "name"] {
+                    for k in ["text", "align"] {
                         if f.has(k) {
-                            return Err(f.err(k, "this shape has no text; to label it, add a text shape"));
+                            return Err(f.err(k, "a box's words are its `label`"));
                         }
+                    }
+                    if f.o.contains_key("label") || f.has("font_size") {
+                        if !e.kind.is_box() {
+                            return Err(f.err(if f.has("label") { "label" } else { "font_size" }, "only rectangles, ellipses and diamonds have a label"));
+                        }
+                        let words = match f.o.get("label") {
+                            Some(_) => f.str("label")?.filter(|t| !t.trim().is_empty()).map(str::to_string),
+                            None => match self.label_of(&e.id) {
+                                Some(Element { kind: Kind::Text { text, .. }, .. }) => Some(text.clone()),
+                                _ => return Err(f.err("font_size", "this box has no label; give `label` too")),
+                            },
+                        };
+                        relabel.retain(|r| r.0 != e.id);
+                        relabel.push((e.id.clone(), words, f.size("font_size")?));
                     }
                 }
             }
@@ -598,33 +616,49 @@ impl Editor {
             changed.retain(|c| c.id != e.id);
             changed.push(e);
         }
-        // A box's label (a text grouped with it, centred inside) keeps its place in the box.
+        // Boxes (and the boxes of changed labels) whose labels re-fit afterwards.
         let ids: Vec<String> = changed.iter().map(|e| e.id.clone()).collect();
-        let mut labels: Vec<Element> = Vec::new();
-        for e in changed.iter().filter(|e| !e.group_ids.is_empty() && !e.is_connector() && !matches!(e.kind, Kind::Text { .. })) {
-            let Some(old) = self.doc.scene.get(&e.id) else { continue };
-            let (oc, nc) = (old.center(), e.center());
-            if (oc.x - nc.x).abs() < 1e-9 && (oc.y - nc.y).abs() < 1e-9 {
-                continue;
-            }
-            let old_box = old.transform().transform_rect_bbox(old.local_rect());
-            for t in self.doc.scene.live() {
-                if ids.contains(&t.id) || !matches!(t.kind, Kind::Text { .. }) || !t.group_ids.iter().any(|g| e.group_ids.contains(g)) {
-                    continue;
-                }
-                if old_box.contains(t.center()) {
-                    let mut t = t.clone();
-                    t.x += nc.x - oc.x;
-                    t.y += nc.y - oc.y;
-                    labels.push(t);
-                }
+        let mut refit: Vec<String> = Vec::new();
+        for e in &changed {
+            if e.kind.is_box() {
+                refit.push(e.id.clone());
+            } else if let Some(b) = self.label_host(&e.id) {
+                refit.push(b.id.clone());
             }
         }
+        refit.extend(relabel.iter().map(|r| r.0.clone()));
         // Apply.
         self.doc.begin(label);
-        for e in changed.into_iter().chain(labels) {
+        for e in changed {
             self.doc.put(e);
         }
+        for (bid, words, size) in relabel {
+            let existing = self.label_of(&bid).cloned();
+            match (existing, words) {
+                (Some(t), None) => self.doc.delete(&t.id),
+                (Some(mut t), Some(w)) => {
+                    if let Kind::Text { text, font_size, .. } = &mut t.kind {
+                        *text = w;
+                        *font_size = size.unwrap_or(*font_size);
+                    }
+                    self.doc.put(t);
+                }
+                (None, Some(w)) => {
+                    let Some(mut b) = self.doc.scene.get(&bid).cloned() else { continue };
+                    let ts = Style { fill_style: FillStyle::None, seed: self.agent_seed(), ..b.style.clone() };
+                    let kind = Kind::Text { text: w, font_size: size.unwrap_or(super::FONT_SIZES[0]), align: TextAlign::Center, wrap: None };
+                    let mut t = Element::new(kind, Rect::from_center_size(b.center(), (1.0, 1.0)), ts, self.doc.scene.next_z());
+                    let g = oc_model::element::new_id();
+                    b.group_ids.insert(0, g);
+                    t.group_ids = b.group_ids.clone();
+                    t.frame_id = b.frame_id.clone();
+                    self.doc.put(b);
+                    self.doc.put(t);
+                }
+                (None, None) => {}
+            }
+        }
+        self.refit_labels(&refit);
         for (fid, dx, dy) in &moved_frames {
             for mut c in self.frame_children(std::slice::from_ref(fid)) {
                 if ids.contains(&c.id) {
@@ -677,7 +711,8 @@ impl Editor {
                 return Err(ApiError::not_found(format!("ids: no shape with id \"{id}\" on this canvas")));
             }
         }
-        let mut ids: Vec<String> = ids.to_vec();
+        // A box goes with its label.
+        let mut ids = self.with_labels(ids.to_vec());
         ids.sort();
         ids.dedup();
         self.doc.begin(label);
@@ -728,6 +763,40 @@ fn r2(v: f64) -> Value {
     json!((v * 100.0).round() / 100.0)
 }
 
+/// Shapes as agents see them: a box carries its label (`label`, `label_id`, and `font_size` when
+/// not the default), and label texts are not listed on their own.
+pub fn api_elements<'a>(els: impl IntoIterator<Item = &'a Element>) -> Vec<Value> {
+    let els: Vec<Element> = els.into_iter().cloned().collect();
+    let pairs = super::labels::label_pairs(&els);
+    let mut out = Vec::new();
+    for (i, e) in els.iter().enumerate() {
+        if pairs.iter().any(|&(_, t)| t == i) {
+            continue;
+        }
+        let mut v = api_element(e);
+        if let Some(&(_, ti)) = pairs.iter().find(|&&(b, _)| b == i) {
+            let t = &els[ti];
+            let o = v.as_object_mut().expect("an object");
+            if let Kind::Text { text, font_size, .. } = &t.kind {
+                o.insert("label".into(), json!(text));
+                if *font_size != super::FONT_SIZES[0] {
+                    o.insert("font_size".into(), r2(*font_size));
+                }
+            }
+            o.insert("label_id".into(), json!(t.id));
+            // The label's own group is an implementation detail.
+            let outer: Vec<&String> = e.group_ids.iter().skip(1).collect();
+            if outer.is_empty() {
+                o.remove("group_ids");
+            } else {
+                o.insert("group_ids".into(), json!(outer));
+            }
+        }
+        out.push(v);
+    }
+    out
+}
+
 /// A shape as compact JSON: what get_canvas returns and add_elements accepts (defaults left out).
 pub fn api_element(e: &Element) -> Value {
     let d = Style::default();
@@ -772,7 +841,7 @@ pub fn api_element(e: &Element) -> Value {
         o.insert("angle".into(), r2(e.angle));
     }
     match &e.kind {
-        Kind::Text { text, font_size, align } => {
+        Kind::Text { text, font_size, align, .. } => {
             o.insert("text".into(), json!(text));
             o.insert("font_size".into(), r2(*font_size));
             if *align != TextAlign::Left {
@@ -998,6 +1067,123 @@ mod tests {
         e.undo();
         assert!(!get(&e, &a).is_deleted);
         assert_eq!(get(&e, &l).start_binding.as_ref().unwrap().element_id, a);
+    }
+
+    fn label_text(e: &Editor, box_id: &str) -> Option<(String, Element)> {
+        let t = e.label_of(box_id)?.clone();
+        let Kind::Text { text, .. } = &t.kind else { return None };
+        Some((text.clone(), t))
+    }
+
+    #[test]
+    fn deleting_a_box_deletes_its_label() {
+        let mut e = ed();
+        let added = e.agent_add(json!([{"type": "rectangle", "ref": "a", "label": "Gone"}, {"type": "text", "text": "Stays"}]).as_array().unwrap(), "Added").unwrap();
+        let a = added.refs["a"].clone();
+        assert_eq!(e.doc.scene.live().count(), 3);
+        assert_eq!(e.agent_delete(std::slice::from_ref(&a), "Deleted").unwrap(), 2);
+        let left: Vec<&Element> = e.doc.scene.live().collect();
+        assert_eq!(left.len(), 1);
+        assert!(matches!(&left[0].kind, Kind::Text { text, .. } if text == "Stays"));
+        e.undo();
+        assert_eq!(label_text(&e, &a).unwrap().0, "Gone");
+    }
+
+    #[test]
+    fn labels_wrap_to_their_box_and_rewrap_when_it_changes() {
+        let mut e = ed();
+        let added = e
+            .agent_add(json!([{"type": "rectangle", "ref": "a", "width": 300, "label": "oc-model: elements, undo history"}]).as_array().unwrap(), "Added")
+            .unwrap();
+        let a = added.refs["a"].clone();
+        let (_, t) = label_text(&e, &a).unwrap();
+        assert_eq!(t.height, 14.0 * text::LINE_HEIGHT, "one line in a wide box");
+        e.agent_update(json!([{"id": a, "width": 140, "height": 100}]).as_array().unwrap(), "Changed").unwrap();
+        let (_, t) = label_text(&e, &a).unwrap();
+        let b = get(&e, &a);
+        assert!(t.height > 2.5 * 14.0, "it wraps onto more lines: {}", t.height);
+        assert!(t.width <= b.width - 2.0 * super::super::labels::LABEL_PADDING + 0.5, "{} in {}", t.width, b.width);
+        assert!((t.center().x - b.center().x).abs() < 0.01 && (t.center().y - b.center().y).abs() < 0.01);
+    }
+
+    #[test]
+    fn resizing_a_labelled_box_by_hand_rewraps_the_label() {
+        let mut e = ed();
+        let added = e
+            .agent_add(json!([{"type": "rectangle", "ref": "a", "x": 0, "y": 0, "width": 300, "height": 80, "label": "oc-model: elements, undo history"}]).as_array().unwrap(), "Added")
+            .unwrap();
+        let a = added.refs["a"].clone();
+        let size = |e: &Editor| match &label_text(e, &a).unwrap().1.kind {
+            Kind::Text { font_size, .. } => *font_size,
+            _ => 0.0,
+        };
+        // Click the label (selecting box and label), then drag the right edge in to 140.
+        e.snap = false;
+        let s = |e: &Editor, x: f64, y: f64| e.camera.to_screen(Point::new(x, y));
+        let p = s(&e, 150.0, 40.0);
+        e.pointer_down(p, false, 0.5, false);
+        e.pointer_up(p, false, 0.5);
+        assert_eq!(e.selection.len(), 2);
+        let (from, to) = (s(&e, 300.0, 40.0), s(&e, 140.0, 40.0));
+        e.pointer_down(from, false, 0.5, false);
+        e.pointer_drag(Point::new((from.x + to.x) / 2.0, to.y), false, 0.5);
+        e.pointer_drag(to, false, 0.5);
+        e.pointer_up(to, false, 0.5);
+        let b = get(&e, &a);
+        assert!((b.width - 140.0).abs() < 1.0 && (b.height - 80.0).abs() < 0.01, "the box resizes freely: {}×{}", b.width, b.height);
+        let (_, t) = label_text(&e, &a).unwrap();
+        assert_eq!(size(&e), 14.0, "the label keeps its size");
+        assert!(t.width <= 140.0 - 2.0 * super::super::labels::LABEL_PADDING + 0.5 && t.height > 2.5 * 14.0);
+        assert!((t.center().x - b.center().x).abs() < 0.01);
+    }
+
+    #[test]
+    fn typing_into_a_box_makes_its_label_and_double_click_edits_it() {
+        let mut e = ed();
+        let added = e.agent_add(json!([{"type": "rectangle", "ref": "a", "x": 0, "y": 0, "width": 160, "height": 80}]).as_array().unwrap(), "Added").unwrap();
+        let a = added.refs["a"].clone();
+        let at = e.camera.to_screen(Point::new(80.0, 40.0));
+        let edit = e.begin_text(None, at, true).unwrap();
+        assert!(edit.centered && edit.wrap.is_some());
+        e.commit_text("A label long enough to need a second line");
+        let (_, t) = label_text(&e, &a).expect("the text is the box's label");
+        assert!(t.height > 14.0 * text::LINE_HEIGHT * 1.5 && t.width <= 140.0 + 0.5);
+        // Moving the box takes it along (it is one group).
+        e.agent_update(json!([{"id": a, "x": 200}]).as_array().unwrap(), "Changed").unwrap();
+        assert!((label_text(&e, &a).unwrap().1.center().x - 280.0).abs() < 0.01);
+        // Double-clicking the box again edits the label rather than adding a second text.
+        let at = e.camera.to_screen(Point::new(280.0, 40.0));
+        let edit = e.begin_text(None, at, true).unwrap();
+        assert_eq!(edit.id, t.id);
+        e.commit_text("Short");
+        assert_eq!(label_text(&e, &a).unwrap().0, "Short");
+        assert_eq!(e.doc.scene.live().count(), 2);
+    }
+
+    #[test]
+    fn update_sets_changes_and_removes_a_box_label() {
+        let mut e = ed();
+        let added = e.agent_add(json!([{"type": "ellipse", "ref": "a", "x": 0, "y": 0}]).as_array().unwrap(), "Added").unwrap();
+        let a = added.refs["a"].clone();
+        assert!(e.label_of(&a).is_none());
+        e.agent_update(json!([{"id": a, "label": "New"}]).as_array().unwrap(), "Changed").unwrap();
+        assert_eq!(label_text(&e, &a).unwrap().0, "New");
+        e.agent_update(json!([{"id": a, "label": "Bigger", "font_size": 20}]).as_array().unwrap(), "Changed").unwrap();
+        let (w, t) = label_text(&e, &a).unwrap();
+        assert!(w == "Bigger" && matches!(t.kind, Kind::Text { font_size, .. } if font_size == 20.0));
+        let out = api_elements(e.doc.scene.live());
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0]["label"].as_str(), out[0]["font_size"].as_f64()), (Some("Bigger"), Some(20.0)));
+        e.agent_update(json!([{"id": a, "label": null}]).as_array().unwrap(), "Changed").unwrap();
+        assert!(e.label_of(&a).is_none() && e.doc.scene.live().count() == 1);
+        e.undo();
+        assert_eq!(label_text(&e, &a).unwrap().0, "Bigger");
+        // Errors say what to do.
+        let err = e.agent_update(json!([{"id": a, "text": "x"}]).as_array().unwrap(), "Changed").unwrap_err();
+        assert!(err.message.contains("label"), "{}", err.message);
+        let t = e.label_of(&a).unwrap().id.clone();
+        let err = e.agent_update(json!([{"id": t, "label": "x"}]).as_array().unwrap(), "Changed").unwrap_err();
+        assert!(err.message.contains("`text`"), "{}", err.message);
     }
 
     #[test]

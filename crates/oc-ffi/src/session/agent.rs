@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::{CanvasError, CanvasSession};
 use crate::editor::Editor;
-use crate::editor::agent::{ApiError, api_element};
+use crate::editor::agent::{ApiError, api_elements};
 
 /// One change an agent made, for the inspector's card and History.
 #[derive(Clone, Debug)]
@@ -254,12 +254,12 @@ impl CanvasSession {
                 els.sort_by(|a, b| a.z.cmp(&b.z));
                 Ok(json!({
                     "canvas_id": id, "name": name, "open": other.is_none(),
-                    "elements": els.iter().map(api_element).collect::<Vec<_>>(),
+                    "elements": api_elements(&els),
                 }))
             }
             "get_selection" => {
                 let s = self.lock();
-                Ok(json!({"canvas_id": s.canvas_id, "elements": s.ed.selected().into_iter().map(api_element).collect::<Vec<_>>()}))
+                Ok(json!({"canvas_id": s.canvas_id, "elements": api_elements(s.ed.selected())}))
             }
             "add_elements" => {
                 let specs = array_param(p, "elements")?.to_vec();

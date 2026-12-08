@@ -176,7 +176,7 @@ fn sample() -> Vec<Element> {
         rotated.angle = 0.3;
         out.push(rotated);
         push(
-            Kind::Text { text: "Clean & Sketchy\nInter, parley".into(), font_size: 24.0, align: TextAlign::Center },
+            Kind::Text { text: "Clean & Sketchy\nInter, parley".into(), font_size: 24.0, align: TextAlign::Center, wrap: None },
             Rect::new(x, y + 270.0, x + 200.0, y + 330.0),
             Style::default(),
             &mut out,

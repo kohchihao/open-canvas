@@ -124,8 +124,10 @@ pub struct TextEdit {
     pub align: TextAlign,
     pub text: String,
     pub color: String,
-    /// Lines wrap at this width (sticky notes).
+    /// Lines wrap at this width (sticky notes, box labels).
     pub wrap: Option<f64>,
+    /// A new text typed into this box becomes its label.
+    pub host: Option<String>,
 }
 
 /// Text sizes offered in the inspector (Small, Medium, Large, Extra Large).
@@ -773,7 +775,10 @@ impl Editor {
             _ => {}
         }
         let corner = matches!(handle, Handle::NE | Handle::NW | Handle::SE | Handle::SW);
-        let has_text = originals.iter().any(|e| matches!(e.kind, Kind::Text { .. }));
+        // Box labels don't scale: they rewrap to the box's new size.
+        let pairs = labels::label_pairs(originals);
+        let is_label = |i: usize| pairs.iter().any(|&(_, t)| t == i);
+        let has_text = originals.iter().enumerate().any(|(i, e)| matches!(e.kind, Kind::Text { .. }) && !is_label(i));
         // Pictures keep their proportions (Shift frees them).
         let has_image = originals.iter().any(|e| matches!(e.kind, Kind::Image { .. }));
         let min = 1.0 / self.camera.zoom;
@@ -803,14 +808,18 @@ impl Editor {
             _ => f.center().y,
         };
         let anchor = Point::new(ax, ay);
-        for o in originals {
+        for (i, o) in originals.iter().enumerate() {
+            if is_label(i) {
+                continue;
+            }
             let c_local = to_local * o.center();
             let c_new = to_world * Point::new(anchor.x + (c_local.x - anchor.x) * sx, anchor.y + (c_local.y - anchor.y) * sy);
             let (w, h) = (o.width * sx, o.height * sy);
             let mut e = o.clone();
-            if let Kind::Text { text, font_size, align } = &mut e.kind {
+            if let Kind::Text { text, font_size, align, wrap } = &mut e.kind {
                 *font_size = (o.kind_font_size() * sy).max(4.0);
-                let t = text::layout(text, *font_size, *align);
+                *wrap = wrap.map(|w| w * sy);
+                let t = text::layout_wrapped(text, *font_size, *align, *wrap);
                 e.width = t.width;
                 e.height = t.height;
                 e.x = c_new.x - t.width / 2.0;
@@ -819,6 +828,13 @@ impl Editor {
                 e.set_box(Rect::from_center_size(c_new, (w, h)));
             }
             self.doc.put(e);
+        }
+        for &(b, t) in &pairs {
+            if let Some(nb) = self.doc.scene.get(&originals[b].id).cloned() {
+                let mut label = originals[t].clone();
+                labels::fit_label(&nb, &mut label);
+                self.doc.put(label);
+            }
         }
     }
 
@@ -893,7 +909,8 @@ impl Editor {
             Gesture::Erase { .. } => {
                 if !self.erasing.is_empty() {
                     self.doc.begin("Erase");
-                    let mut ids: Vec<String> = self.erasing.drain().collect();
+                    let ids: Vec<String> = self.erasing.drain().collect();
+                    let mut ids = self.with_labels(ids);
                     ids.sort();
                     self.unbind_deleted(&ids);
                     for id in ids {
@@ -993,6 +1010,7 @@ impl Editor {
         if ids.is_empty() {
             return;
         }
+        let ids = self.with_labels(ids);
         self.doc.begin("Delete");
         self.unbind_deleted(&ids);
         for id in &ids {
@@ -1232,9 +1250,9 @@ impl Editor {
             let changed = ids(&sel);
             for mut e in sel {
                 let c = e.center();
-                if let Kind::Text { font_size, text, align } = &mut e.kind {
+                if let Kind::Text { font_size, text, align, wrap } = &mut e.kind {
                     *font_size = size;
-                    let t = text::layout(text, size, *align);
+                    let t = text::layout_wrapped(text, size, *align, *wrap);
                     e.width = t.width;
                     e.height = t.height;
                 }
@@ -1280,21 +1298,24 @@ impl Editor {
                     text: text.clone(),
                     color: e.style.stroke.clone(),
                     wrap: Some((e.width - 2.0 * pad).max(1.0)),
+                    host: None,
                 }
             }
             Some(e) => {
-                let Kind::Text { text, font_size, align } = &e.kind else { return None };
+                let Kind::Text { text, font_size, align, wrap } = &e.kind else { return None };
                 self.style = Style { seed: self.style.seed, ..e.style.clone() };
                 TextEdit {
                     id: e.id.clone(),
                     is_new: false,
-                    anchor: Point::new(e.x, e.y),
-                    centered: false,
+                    // Wrapped text (a label) is edited centred, at its wrap width.
+                    anchor: if wrap.is_some() { e.center() } else { Point::new(e.x, e.y) },
+                    centered: wrap.is_some(),
                     font_size: *font_size,
                     align: *align,
                     text: text.clone(),
                     color: e.style.stroke.clone(),
-                    wrap: None,
+                    wrap: *wrap,
+                    host: None,
                 }
             }
             None => {
@@ -1311,10 +1332,14 @@ impl Editor {
                         })
                     })
                     .flatten()
-                    .map(|e| e.center());
-                let (anchor, centered, align) = match host {
-                    Some(c) => (c, true, TextAlign::Center),
-                    None => (Point::new(p.x, p.y - self.font_size * text::LINE_HEIGHT / 2.0), false, TextAlign::Left),
+                    .cloned();
+                // A box that has a label: edit it.
+                if let Some(label) = host.as_ref().and_then(|b| self.label_of(&b.id)).map(|t| t.id.clone()) {
+                    return self.begin_text(Some(label), screen, false);
+                }
+                let (anchor, centered, align, wrap) = match &host {
+                    Some(b) => (b.center(), true, TextAlign::Center, Some(labels::label_wrap(b))),
+                    None => (Point::new(p.x, p.y - self.font_size * text::LINE_HEIGHT / 2.0), false, TextAlign::Left, None),
                 };
                 TextEdit {
                     id: new_id(),
@@ -1325,7 +1350,8 @@ impl Editor {
                     align,
                     text: String::new(),
                     color: self.style.stroke.clone(),
-                    wrap: None,
+                    wrap,
+                    host: host.map(|b| b.id),
                 }
             }
         };
@@ -1371,8 +1397,8 @@ impl Editor {
             self.touch_ui();
             return None;
         }
-        let t = text::layout(trimmed, edit.font_size, edit.align);
-        let kind = Kind::Text { text: trimmed.to_string(), font_size: edit.font_size, align: edit.align };
+        let t = text::layout_wrapped(trimmed, edit.font_size, edit.align, edit.wrap);
+        let kind = Kind::Text { text: trimmed.to_string(), font_size: edit.font_size, align: edit.align, wrap: edit.wrap };
         let (x, y) = if edit.centered {
             (edit.anchor.x - t.width / 2.0, edit.anchor.y - t.height / 2.0)
         } else {
@@ -1403,9 +1429,23 @@ impl Editor {
                 let mut e = Element::new(kind, Rect::new(x, y, x + t.width, y + t.height), style, self.doc.scene.next_z());
                 e.id = edit.id.clone();
                 self.doc.begin("Add Text");
+                // Typed into a box: it becomes the box's label (their own innermost group).
+                if let Some(mut b) = edit.host.as_ref().and_then(|h| self.doc.scene.get(h)).filter(|b| !b.is_deleted).cloned() {
+                    let g = new_id();
+                    b.group_ids.insert(0, g.clone());
+                    e.group_ids = b.group_ids.clone();
+                    e.frame_id = b.frame_id.clone();
+                    self.doc.put(b);
+                }
                 e
             }
         };
+        let mut e = e;
+        if let Some(b) = edit.host.clone().or_else(|| self.label_host(&e.id).map(|b| b.id.clone())) {
+            if let Some(b) = self.doc.scene.get(&b).cloned() {
+                labels::fit_label(&b, &mut e);
+            }
+        }
         let id = e.id.clone();
         self.doc.put(e);
         self.follow(std::slice::from_ref(&id));
@@ -1474,6 +1514,7 @@ pub fn alpha_overrides(ed: &Editor) -> HashMap<String, f32> {
 }
 
 pub mod agent;
+pub mod labels;
 mod connect;
 mod arrange;
 mod frames;
