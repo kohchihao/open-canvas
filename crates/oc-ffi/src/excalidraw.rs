@@ -278,8 +278,10 @@ fn convert(root: &Value) -> Imported {
         };
         let mut e = Element::new(kind, rect, style, z);
         e.id = s(v, "id").map(str::to_string).unwrap_or_else(new_id);
-        e.x = f(v, "x", 0.0);
-        e.y = f(v, "y", 0.0);
+        // `new` already put a line's points' box at (0, 0), moving its origin by as much.
+        let r = rect.abs();
+        e.x = f(v, "x", 0.0) + (e.x - r.x0);
+        e.y = f(v, "y", 0.0) + (e.y - r.y0);
         e.angle = f(v, "angle", 0.0);
         e.locked = v.get("locked").and_then(Value::as_bool).unwrap_or(false);
         e.group_ids = v
@@ -920,5 +922,21 @@ mod tests {
                 "{l:?} in {b:?}");
         assert!(matches!(&get("NfuJS2P-8065ocokxT5Xq").kind, Kind::Text { text, .. } if text == "MyMezaDex"));
         assert!(matches!(get("7vUIdvQnK8uL-HtMZSpO2").kind, Kind::Line { .. }));
+    }
+}
+
+#[cfg(test)]
+mod lines_drawn_left_or_up {
+    /// Excalidraw keeps a line's first point at (0, 0) and the others relative to it, so a line
+    /// drawn left or up has negative points; it must come in where it was.
+    #[test]
+    fn keep_their_place() {
+        let scene = r##"{"type":"excalidraw","version":2,"elements":[
+          {"id":"a","type":"arrow","x":282,"y":622,"width":131,"height":95,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":0,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":3,"points":[[0,0],[-131,95]],"isDeleted":false,"endArrowhead":"arrow","startArrowhead":null},
+          {"id":"b","type":"line","x":100,"y":100,"width":50,"height":60,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":0,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":3,"points":[[0,0],[-50,-60]],"isDeleted":false}]}"##;
+        let im = super::import(scene.as_bytes()).unwrap();
+        let pts = |i: usize| im.elements[i].world_points().iter().map(|p| (p.x.round(), p.y.round())).collect::<Vec<_>>();
+        assert_eq!(pts(0), vec![(282.0, 622.0), (151.0, 717.0)]);
+        assert_eq!(pts(1), vec![(100.0, 100.0), (50.0, 40.0)]);
     }
 }

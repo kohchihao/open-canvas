@@ -658,7 +658,6 @@ impl Editor {
                 (None, None) => {}
             }
         }
-        self.refit_labels(&refit);
         for (fid, dx, dy) in &moved_frames {
             for mut c in self.frame_children(std::slice::from_ref(fid)) {
                 if ids.contains(&c.id) {
@@ -668,6 +667,15 @@ impl Editor {
                 c.y += dy;
                 self.doc.put(c);
             }
+        }
+        // Lines changed here without new ends (say, made elbow) take their new route.
+        for id in &ids {
+            if rebind.iter().any(|r| &r.0 == id) {
+                continue;
+            }
+            let Some(mut line) = self.doc.scene.get(id).filter(|e| e.is_connector()).cloned() else { continue };
+            self.route(&mut line);
+            self.doc.put(line);
         }
         for (id, s, en) in rebind {
             let Some(mut line) = self.doc.scene.get(&id).cloned() else { continue };
@@ -696,6 +704,8 @@ impl Editor {
         for (fid, _, _) in &moved_frames {
             self.adopt(fid);
         }
+        // Labels last: they take their box's place and frame.
+        self.refit_labels(&refit);
         self.commit();
         self.prune_selection();
         Ok(ids.len())
@@ -987,6 +997,32 @@ mod tests {
         }
         assert_eq!(e.doc.scene.live().count(), 0);
         assert_eq!(e.doc.undo_label(), None);
+    }
+
+    #[test]
+    fn making_an_arrow_elbow_reroutes_it() {
+        let mut e = ed();
+        let added = e
+            .agent_add(json!([{"type": "rectangle", "ref": "a", "x": 0, "y": 0}, {"type": "rectangle", "ref": "b", "x": 300, "y": 200}, {"type": "arrow", "ref": "l", "start": {"ref": "a"}, "end": {"ref": "b"}}]).as_array().unwrap(), "Added")
+            .unwrap();
+        let l = added.refs["l"].clone();
+        assert_eq!(get(&e, &l).world_points().len(), 2);
+        e.agent_update(json!([{"id": l, "arrow_type": "elbow"}]).as_array().unwrap(), "Changed").unwrap();
+        let pts = get(&e, &l).world_points();
+        assert!(pts.len() >= 3 && pts.windows(2).all(|w| (w[0].x - w[1].x).abs() < 1e-6 || (w[0].y - w[1].y).abs() < 1e-6), "{pts:?}");
+    }
+
+    #[test]
+    fn a_box_moved_out_of_its_frame_takes_its_label_out_too() {
+        let mut e = ed();
+        let added = e
+            .agent_add(json!([{"type": "frame", "ref": "f", "x": 0, "y": 0, "width": 400, "height": 300}, {"type": "rectangle", "ref": "a", "x": 40, "y": 40, "label": "Inside"}]).as_array().unwrap(), "Added")
+            .unwrap();
+        let (f, a) = (added.refs["f"].clone(), added.refs["a"].clone());
+        assert_eq!(label_text(&e, &a).unwrap().1.frame_id.as_deref(), Some(f.as_str()));
+        e.agent_update(json!([{"id": a, "x": 600}]).as_array().unwrap(), "Moved").unwrap();
+        assert!(get(&e, &a).frame_id.is_none());
+        assert!(label_text(&e, &a).unwrap().1.frame_id.is_none(), "the label isn't left clipped by the frame");
     }
 
     #[test]

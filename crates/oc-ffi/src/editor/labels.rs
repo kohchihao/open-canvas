@@ -36,6 +36,7 @@ pub fn fit_label(b: &Element, t: &mut Element) {
     t.x = c.x - t.width / 2.0;
     t.y = c.y - t.height / 2.0;
     t.angle = b.angle;
+    t.frame_id = b.frame_id.clone();
 }
 
 /// Is `t` the label of `b`, among `members` (every live shape of `b`'s innermost group)?

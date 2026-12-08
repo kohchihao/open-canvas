@@ -409,7 +409,9 @@ pub fn elbow_around(start: ElbowEnd, end: ElbowEnd, mid: Option<f64>, obstacles:
             }
         })
         .collect();
-    if padded.is_empty() || !route_hits(&plain.points, &padded) {
+    // The plain route may also cut back through its own shapes (when they overlap side on).
+    let own: Vec<Rect> = [start.bbox, end.bbox].into_iter().flatten().map(|b| b.inflate(-1.0, -1.0)).collect();
+    if !route_hits(&plain.points, &padded) && !route_hits(&plain.points, &own) {
         return plain;
     }
     // The ends' own shapes are obstacles too (the route mustn't cut back through them).
@@ -717,5 +719,21 @@ mod tests {
         let plain = elbow(bound(a, Side::Right), bound(c, Side::Left), None);
         let r = elbow_around(bound(a, Side::Right), bound(c, Side::Left), None, &[wall]);
         assert_eq!(r.points, plain.points);
+    }
+
+    /// An end that leaves a box's bottom toward a box up and to the side: the plain route went
+    /// back through its own box; now it goes round.
+    #[test]
+    fn a_route_never_cuts_back_through_its_own_shapes() {
+        let core = Rect::new(0.0, 660.0, 260.0, 730.0);
+        let cpu = Rect::new(420.0, 720.0, 680.0, 780.0);
+        let a = ElbowEnd { point: Point::new(183.94, 734.0), dir: Side::Bottom.dir(), bbox: Some(core) };
+        let b = ElbowEnd { point: Point::new(483.4, 716.0), dir: Side::Top.dir(), bbox: Some(cpu) };
+        let obs = [Rect::new(420.0, 620.0, 680.0, 680.0), Rect::new(420.0, 520.0, 680.0, 580.0), Rect::new(420.0, 860.0, 680.0, 930.0), Rect::new(-30.0, 940.0, 230.0, 1010.0)];
+        let r = elbow_around(a, b, None, &obs);
+        assert!(orthogonal(&r.points));
+        for o in obs.iter().chain([&core, &cpu]) {
+            assert!(!crosses(&r.points, *o), "{o:?}: {:?}", r.points);
+        }
     }
 }
