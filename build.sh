@@ -12,7 +12,7 @@ here=${0:A:h}
 cd "$here"
 
 name=OpenCanvas
-version=${VERSION:-0.0.1}
+version=${VERSION:-0.1.0}
 config=release
 [[ " $* " == *" --debug "* ]] && config=debug
 scratch="$HOME/Library/Developer/$name/build"

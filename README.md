@@ -18,6 +18,29 @@ offline. Your drawings live in a library on your own disk: no account, no server
 - **Agents next.** A local MCP server, so assistants can read and draw on your canvases, is the next
   milestone (M4).
 
+## Install (alpha)
+
+OpenCanvas 0.1.0 is an early alpha. It needs **macOS 26 or later on Apple Silicon**.
+
+1. Download `OpenCanvas-0.1.0-alpha-macos-arm64.zip` from
+   [Releases](https://github.com/kohchihao/open-canvas/releases).
+2. Unzip it and move `OpenCanvas.app` to your Applications folder.
+3. Open it. The app isn't signed with an Apple Developer ID or notarized, so the first time macOS
+   blocks it ("Apple could not verify…"). Click **Done**, then open **System Settings › Privacy &
+   Security**, scroll down and click **Open Anyway** next to OpenCanvas. On recent macOS,
+   right-click › Open no longer gets around this. Or, in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/OpenCanvas.app
+   ```
+
+Things to know about the alpha:
+- It may have bugs, and the library format may still change. Export canvases you care about
+  (File › Export Canvas…) now and then.
+- Your drawings stay in `~/Library/Application Support/OpenCanvas/library.sqlite`; the app never
+  goes online.
+- There are no automatic updates: download new versions from Releases.
+
 ## Features
 
 **Drawing**
