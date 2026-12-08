@@ -1473,6 +1473,7 @@ pub fn alpha_overrides(ed: &Editor) -> HashMap<String, f32> {
     m
 }
 
+pub mod agent;
 mod connect;
 mod arrange;
 mod frames;
