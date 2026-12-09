@@ -66,3 +66,4 @@ Swift tools 6.2 (Swift 6 language mode everywhere, app target uses `.defaultIsol
 - Every change goes through a pull request (Marcus, 9 Dec): work on a branch, never push to `main`.
   The PR body shows the current and the fixed behaviour as before/after screenshots; those
   pictures are hosted outside the code branches, never committed with the change.
+- No `tools/` folder in this repo (Marcus, 9 Dec): it is ignored; don't commit or regenerate it.

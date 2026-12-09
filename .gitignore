@@ -11,3 +11,6 @@
 # Local testing docs (snapshots, stories): kept on disk, never committed
 /docs/snapshots/
 /docs/stories/
+
+# Not part of the project (Marcus, 9 Dec): never committed or regenerated here
+/tools/
