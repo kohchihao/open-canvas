@@ -211,6 +211,8 @@ fn convert(root: &Value) -> Imported {
                 && v.get("startArrowhead").is_some_and(|h| !h.is_null())
                 && v.get("endArrowhead").is_some_and(|h| !h.is_null()),
             seed: v.get("seed").and_then(Value::as_u64).unwrap_or(1).max(1),
+            // Artist (1) is our Sketchy default; keep any other strength, such as cartoonist (2).
+            roughness: (roughness > 0.0 && roughness != 1.0).then_some(roughness.min(10.0)),
         };
         let rect = Rect::new(0.0, 0.0, f(v, "width", 0.0).abs(), f(v, "height", 0.0).abs());
         let kind = match ty {
@@ -448,7 +450,7 @@ fn base(e: &Element, ty: &str, bound: &[Value]) -> serde_json::Map<String, Value
     m.insert("fillStyle".into(), json!(fill_style(e.style.fill_style)));
     m.insert("strokeWidth".into(), json!(e.style.stroke_width));
     m.insert("strokeStyle".into(), json!(stroke_style(e.style.stroke_style)));
-    m.insert("roughness".into(), json!(if e.style.look == Look::Sketchy { 1 } else { 0 }));
+    m.insert("roughness".into(), json!(e.style.roughness()));
     m.insert("opacity".into(), json!((e.style.opacity * 100.0).round()));
     m.insert("groupIds".into(), json!(e.group_ids));
     m.insert("frameId".into(), json!(e.frame_id));

@@ -2,7 +2,7 @@
 //! the origin, unrotated), each with a paint and a light-theme colour.
 
 use oc_model::element::parse_hex;
-use oc_model::{Corners, Element, FillStyle, Kind, Look, StrokeStyle, geom};
+use oc_model::{ArrowType, Corners, Element, FillStyle, Kind, Look, StrokeStyle, geom};
 use vello::kurbo::{BezPath, Line, ParamCurve, PathEl, Point, Rect, Shape, Stroke};
 use vello::peniko::Color;
 
@@ -63,14 +63,23 @@ pub fn color(hex: &str, opacity: f64) -> Color {
     Color::from_rgba8(r, g, b, a).multiply_alpha(opacity.clamp(0.0, 1.0) as f32)
 }
 
-/// The outline pen for a stroke style (Excalidraw's dash lengths).
+/// The outline pen for a stroke width and style, as Excalidraw strokes it: dashes `[8, 8 + w]`,
+/// dots `[1.5, 6 + w]`, and dashed or dotted lines half a point heavier.
 pub fn outline_stroke(width: f64, style: StrokeStyle) -> Stroke {
-    let s = pen(width);
     match style {
-        StrokeStyle::Solid => s,
-        StrokeStyle::Dashed => s.with_dashes(0.0, [8.0, 8.0 + width]),
-        StrokeStyle::Dotted => s.with_dashes(0.0, [1.5, 6.0 + width]),
+        StrokeStyle::Solid => pen(width),
+        StrokeStyle::Dashed => pen(width + 0.5).with_dashes(0.0, [8.0, 8.0 + width]),
+        StrokeStyle::Dotted => pen(width + 0.5).with_dashes(0.0, [1.5, 6.0 + width]),
     }
+}
+
+/// Points along a drawn line's first or last stretch that give its direction at that end, as
+/// Excalidraw aims its arrowheads: (where the line ends, 0.3 of the way back along its curve).
+fn end_of(path: &BezPath, at_end: bool) -> Option<(Point, Point)> {
+    let segs: Vec<vello::kurbo::PathSeg> = path.segments().collect();
+    let seg = if at_end { segs.last()? } else { segs.first()? };
+    let (tip, toward) = if at_end { (seg.end(), seg.eval(0.7)) } else { (seg.start(), seg.eval(0.7)) };
+    Some((tip, toward))
 }
 
 /// Pen diameter of a drawing for a stroke width.
@@ -86,14 +95,19 @@ pub fn build(e: &Element) -> Built {
     let stroke_color = color(&st.stroke, st.opacity);
     let fill_color = color(&st.fill, st.opacity);
     let sw = st.stroke_width.max(0.5);
-    // Sketchy lines are thin, doubled strokes; a heavier pen keeps them as present as Clean ones.
-    let outline_pen = match st.look {
-        Look::Sketchy => outline_stroke(sw * 1.35, st.stroke_style),
-        Look::Clean => outline_stroke(sw, st.stroke_style),
-    };
+    let outline_pen = outline_stroke(sw, st.stroke_style);
     let (w, h) = (e.width, e.height);
     let mut prims = Vec::new();
     let mut text_start = None;
+    // Excalidraw's rough options for this element.
+    let spec = |fill: FillStyle, rounded_box: bool, linear: bool| rough::Spec {
+        seed: st.seed,
+        stroke_width: sw,
+        roughness: st.roughness(),
+        drawn_roughness: rough::adjust_roughness(st.roughness(), w, h, rounded_box, linear),
+        solid_stroke: st.stroke_style == StrokeStyle::Solid,
+        fill,
+    };
 
     match &e.kind {
         Kind::Freedraw { points, simulate_pressure } => {
@@ -106,19 +120,73 @@ pub fn build(e: &Element) -> Built {
         }
         Kind::Line { .. } | Kind::Arrow { .. } => {
             let pts = e.local_points();
-            let heads = if matches!(e.kind, Kind::Arrow { .. }) { geom::arrowheads(&pts, sw, st.start_head) } else { Vec::new() };
-            if st.look == Look::Sketchy && pts.len() >= 2 {
-                let o = rough::options(st.seed, sw, FillStyle::None);
-                push_rough(&mut prims, rough::polyline(&pts, o.clone()), &outline_pen, sw, stroke_color, fill_color);
-                for (i, head) in heads.iter().enumerate() {
-                    let barbs: Vec<Point> = head.elements().iter().filter_map(end_point).collect();
-                    let o = rough::options(st.seed.wrapping_add(1 + i as u64), sw, FillStyle::None);
-                    push_rough(&mut prims, rough::polyline(&barbs, o), &pen(sw * 1.35), sw, stroke_color, fill_color);
-                }
+            let elbow = st.arrow_type == ArrowType::Elbow;
+            // Excalidraw's round lines and arrows are a smooth curve through their points.
+            let curved = !elbow && st.corners == Corners::Round && pts.len() >= 2;
+            let sketchy = st.look == Look::Sketchy && pts.len() >= 2;
+            // Dashes restart on every segment, as Excalidraw's canvas restarts them on each of
+            // Rough.js's sub-paths: clean dashed lines go through Rough.js at roughness 0 too.
+            let dashed = st.stroke_style != StrokeStyle::Solid && pts.len() >= 2;
+            let mut line_spec = spec(FillStyle::None, false, true);
+            if !sketchy {
+                line_spec.drawn_roughness = 0.0;
+            }
+            let o = rough::options(&line_spec, elbow);
+            // The drawn line: one path holding every stroke of it.
+            let line: BezPath = if sketchy || dashed {
+                let pieces = if elbow {
+                    rough::path(&geom::elbow_path(&pts, geom::ELBOW_CORNER_RADIUS), o.clone())
+                } else if curved {
+                    rough::curve(&pts, o.clone())
+                } else {
+                    rough::polyline(&pts, o.clone())
+                };
+                pieces.into_iter().find_map(|p| if let Piece::Outline(p) = p { Some(p) } else { None }).unwrap_or_default()
+            } else if elbow {
+                geom::elbow_path(&pts, geom::ELBOW_CORNER_RADIUS)
+            } else if curved {
+                let clean = rough::with_roughness(rough::options(&spec(FillStyle::None, false, true), true), 0.0);
+                let mut clean = clean;
+                clean.disable_multi_stroke = Some(true);
+                rough::curve(&pts, clean).into_iter().find_map(|p| if let Piece::Outline(p) = p { Some(p) } else { None }).unwrap_or_default()
             } else {
-                prims.push(Prim { path: geom::polyline(&pts), paint: Paint::Stroke(outline_pen), color: stroke_color });
-                for head in heads {
-                    prims.push(Prim { path: head, paint: Paint::Stroke(pen(sw)), color: stroke_color });
+                geom::polyline(&pts)
+            };
+            let mut heads = Vec::new();
+            if matches!(e.kind, Kind::Arrow { .. }) && pts.len() >= 2 {
+                let cx = geom::HeadContext { stroke_width: sw, elbow, curved };
+                if let Some((tip, toward)) = end_of(&line, true) {
+                    heads.extend(geom::arrowhead_points(&pts, tip, toward, cx));
+                }
+                if st.start_head {
+                    let rev: Vec<Point> = pts.iter().rev().copied().collect();
+                    if let Some((tip, toward)) = end_of(&line, false) {
+                        heads.extend(geom::arrowhead_points(&rev, tip, toward, cx));
+                    }
+                }
+            }
+            prims.push(Prim { path: line, paint: Paint::Stroke(outline_pen), color: stroke_color });
+            // Heads are solid (dotted arrows get finer dots), drawn as two lines into the tip.
+            let head_pen = match st.stroke_style {
+                StrokeStyle::Dotted => pen(sw + 0.5).with_dashes(0.0, [1.5, 6.0 + (sw - 1.0) - 1.0]),
+                _ => pen(if st.stroke_style == StrokeStyle::Solid { sw } else { sw + 0.5 }),
+            };
+            for [tip, a, b] in heads {
+                if sketchy {
+                    let ho = rough::with_roughness(o.clone(), st.roughness().min(1.0).min(o.roughness.unwrap_or(1.0) as f64));
+                    for side in [a, b] {
+                        for p in rough::line(side, tip, ho.clone()) {
+                            if let Piece::Outline(path) = p {
+                                prims.push(Prim { path, paint: Paint::Stroke(head_pen.clone()), color: stroke_color });
+                            }
+                        }
+                    }
+                } else {
+                    let mut path = BezPath::new();
+                    path.move_to(a);
+                    path.line_to(tip);
+                    path.line_to(b);
+                    prims.push(Prim { path, paint: Paint::Stroke(head_pen.clone()), color: stroke_color });
                 }
             }
         }
@@ -155,49 +223,56 @@ pub fn build(e: &Element) -> Built {
         }
         Kind::Rectangle | Kind::Ellipse | Kind::Diamond => {
             let tiny = w < 2.0 || h < 2.0;
+            let round = st.corners == Corners::Round && !matches!(e.kind, Kind::Ellipse);
+            let sk = spec(st.fill_style, round, false);
+            let rough_pieces = |sk: &rough::Spec| match e.kind {
+                Kind::Rectangle if round => rough::path(&geom::round_rect(w, h), rough::options(sk, true)),
+                Kind::Rectangle => rough::rectangle(w, h, rough::options(sk, false)),
+                Kind::Ellipse => rough::ellipse(w, h, rough::options(sk, false)),
+                _ if round => rough::path(&geom::round_diamond(e.local_rect()), rough::options(sk, true)),
+                _ => rough::polygon(&geom::diamond_points(w, h), rough::options(sk, false)),
+            };
             if st.look == Look::Sketchy && !tiny {
-                let o = rough::options(st.seed, sw, st.fill_style);
-                let pieces = match e.kind {
-                    Kind::Rectangle if st.corners == Corners::Round && w.min(h) >= 16.0 => {
-                        rough::path(&geom::outline(e), o)
-                    }
-                    Kind::Rectangle => rough::rectangle(w, h, o),
-                    Kind::Ellipse => rough::ellipse(w, h, o),
-                    Kind::Diamond if st.corners == Corners::Round && w.min(h) >= 16.0 => rough::path(&geom::outline(e), o),
-                    _ => rough::polygon(&diamond_points(e.local_rect()), o),
-                };
-                push_rough(&mut prims, pieces, &outline_pen, sw, stroke_color, fill_color);
+                push_rough(&mut prims, rough_pieces(&sk), &outline_pen, sw, stroke_color, fill_color);
             } else {
                 let outline = geom::outline(e);
+                // Dashes restart on every side, as on Excalidraw's Rough.js sub-paths.
+                let stroked = if st.stroke_style != StrokeStyle::Solid && !tiny {
+                    let clean = rough::Spec { drawn_roughness: 0.0, fill: FillStyle::None, ..sk };
+                    rough_pieces(&clean)
+                        .into_iter()
+                        .find_map(|p| if let Piece::Outline(p) = p { Some(p) } else { None })
+                        .unwrap_or_else(|| outline.clone())
+                } else {
+                    outline.clone()
+                };
                 match st.fill_style {
                     FillStyle::None => {}
                     FillStyle::Solid => prims.push(Prim { path: outline.clone(), paint: Paint::Fill, color: fill_color }),
-                    FillStyle::Hachure | FillStyle::CrossHatch => {
-                        let gap = (sw * 4.0).max(6.0);
-                        let mut lines = hatch(&outline, -41.0, gap);
-                        if st.fill_style == FillStyle::CrossHatch {
-                            lines.extend(hatch(&outline, 49.0, gap));
+                    FillStyle::Hachure | FillStyle::CrossHatch if !tiny => {
+                        // Excalidraw's hatching at roughness 0: straight lines 4 × the stroke apart.
+                        let clean = rough::Spec { drawn_roughness: 0.0, ..sk };
+                        for p in rough_pieces(&clean) {
+                            if let Piece::Sketch(path) = p {
+                                prims.push(Prim { path, paint: Paint::Stroke(pen(sw / 2.0)), color: fill_color });
+                            }
                         }
-                        prims.push(Prim { path: lines, paint: Paint::Stroke(pen(sw / 2.0)), color: fill_color });
                     }
+                    FillStyle::Hachure | FillStyle::CrossHatch => {}
                 }
-                prims.push(Prim { path: outline, paint: Paint::Stroke(outline_pen), color: stroke_color });
+                prims.push(Prim { path: stroked, paint: Paint::Stroke(outline_pen), color: stroke_color });
             }
         }
     }
     Built { prims, text_start }
 }
 
+#[cfg(test)]
 fn end_point(el: &PathEl) -> Option<Point> {
     match el {
         PathEl::MoveTo(p) | PathEl::LineTo(p) => Some(*p),
         _ => None,
     }
-}
-
-fn diamond_points(r: Rect) -> [Point; 4] {
-    let c = r.center();
-    [Point::new(c.x, r.y0), Point::new(r.x1, c.y), Point::new(c.x, r.y1), Point::new(r.x0, c.y)]
 }
 
 fn push_rough(prims: &mut Vec<Prim>, pieces: Vec<Piece>, outline: &Stroke, sw: f64, stroke: Color, fill: Color) {

@@ -18,6 +18,9 @@ No Xcode project: Cargo + SwiftPM + `build.sh`. Status (the stories are local fi
   mapping (`theme.rs`), wgpu/vello into a `CAMetalLayer` (`gpu.rs`), PNG export with `vello_cpu` and PNG
   text chunks (`export.rs`), SVG export as a third `Painter` (`svg.rs`).
   `examples/headless.rs` is the offscreen GPU benchmark + PNG export check.
+- `crates/roughr` — vendored roughr (MIT), patched to draw exactly what Rough.js 4.6.4 / Excalidraw draws
+  (same seeded RNG, hachure-fill scan, second-stroke seed); `tests/roughjs.rs` checks it against op lists
+  dumped from `@excalidraw/sloppy`.
 - `crates/oc-ffi` — `editor.rs` (+ `editor/tests.rs`, `editor/connect.rs` binding and following,
   `editor/group.rs`, `editor/frames.rs`, `editor/agent.rs` agent add/update/delete with validation): the whole editor in Rust (tools, camera, gestures,
   selection, handles, clipboard, text edit state). `session.rs`: the UniFFI surface (`CanvasSession`)
