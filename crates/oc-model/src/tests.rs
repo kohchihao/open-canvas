@@ -18,7 +18,7 @@ fn json_round_trip_every_kind() {
         Kind::Line { points: vec![[0.0, 0.0], [10.0, 5.0]] },
         Kind::Arrow { points: vec![[0.0, 0.0], [10.0, 5.0], [20.0, 0.0]] },
         Kind::Freedraw { points: vec![[0.0, 0.0, 0.5], [3.0, 4.0, 0.7]], simulate_pressure: true },
-        Kind::Text { text: "Hello ✏️".into(), font_size: 20.0, align: Default::default() },
+        Kind::Text { text: "Hello ✏️".into(), font_size: 20.0, align: Default::default(), wrap: None },
     ];
     for k in kinds {
         let e = Element::new(k, Rect::new(1.0, 2.0, 30.0, 40.0), Style::default(), "a0".into());

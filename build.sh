@@ -37,6 +37,8 @@ swift_maps=(-Xswiftc -file-prefix-map -Xswiftc "$here=/src")
 echo "rust core"
 generated=$(mktemp -d)
 cargo build --release -p oc-ffi --lib --quiet
+# The agent CLI and MCP server, shipped inside the app (Contents/MacOS/ocanvas).
+cargo build --release -p oc-agent --bin ocanvas --quiet
 # uniffi-bindgen finds crates/oc-ffi/uniffi.toml through the library's crate metadata.
 cargo run --release --quiet -p oc-ffi --bin uniffi-bindgen -- \
   generate --library "$here/$rust_lib.dylib" --language swift --out-dir "$generated" > /dev/null
@@ -63,8 +65,10 @@ mkdir -p "$HOME/Applications"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/$name"
+cp target/aarch64-apple-darwin/release/ocanvas "$app/Contents/MacOS/ocanvas"
 sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$(date +%Y%m%d%H%M)/" Info.plist.in > "$app/Contents/Info.plist"
 xattr -cr "$app"
+codesign --force --sign "${SIGN_IDENTITY:--}" "$app/Contents/MacOS/ocanvas" 2>&1 | grep -v "replacing existing signature" || true
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app" 2>&1 | grep -v "replacing existing signature" || true
 echo "installed $app ($(du -sh "$app" | cut -f1))"
 

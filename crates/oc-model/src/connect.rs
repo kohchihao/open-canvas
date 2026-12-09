@@ -363,6 +363,182 @@ fn simplify(route: ElbowRoute) -> ElbowRoute {
     ElbowRoute { points: keep.into_iter().map(|i| src[i]).collect(), mid }
 }
 
+// MARK: Routing around shapes
+
+/// Room an elbow route keeps from shapes it goes around.
+pub const CLEARANCE: f64 = 16.0;
+/// Extra cost of a bend, in canvas units: fewer bends beat a slightly shorter route.
+const BEND_COST: f64 = 60.0;
+/// The most shapes one route considers (the nearest ones).
+pub const MAX_OBSTACLES: usize = 64;
+
+/// Does the segment `a`–`b` (horizontal or vertical) pass through the inside of `r`?
+fn segment_hits_rect(a: Point, b: Point, r: Rect) -> bool {
+    let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
+    let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
+    x1 > r.x0 + 1e-6 && x0 < r.x1 - 1e-6 && y1 > r.y0 + 1e-6 && y0 < r.y1 - 1e-6
+}
+
+/// Does the route pass through any of these rectangles?
+pub fn route_hits(points: &[Point], obstacles: &[Rect]) -> bool {
+    points.windows(2).any(|w| obstacles.iter().any(|&r| segment_hits_rect(w[0], w[1], r)))
+}
+
+/// As `elbow`, but going around `obstacles` (shapes other than the two ends, in world bounds):
+/// the plain route when it is clear of them, else the shortest orthogonal route with the fewest
+/// bends that keeps `CLEARANCE` from them, found on a sparse grid made of their edges. Falls back
+/// to the plain route when there is none.
+pub fn elbow_around(start: ElbowEnd, end: ElbowEnd, mid: Option<f64>, obstacles: &[Rect]) -> ElbowRoute {
+    let plain = elbow(start, end, mid);
+    let (p1, p2) = stubs(start, end);
+    // Each shape padded by the clearance, less where an end or its stub sits close to it.
+    let keys = [start.point, end.point, p1, p2];
+    let padded: Vec<Rect> = obstacles
+        .iter()
+        .filter_map(|r| {
+            let mut pad = CLEARANCE - 1.0;
+            loop {
+                let b = r.inflate(pad, pad);
+                if !keys.iter().any(|&k| b.contains(k)) {
+                    return Some(b);
+                }
+                if pad < 1.0 {
+                    return None;
+                }
+                pad /= 2.0;
+            }
+        })
+        .collect();
+    // The plain route may also cut back through its own shapes (when they overlap side on).
+    let own: Vec<Rect> = [start.bbox, end.bbox].into_iter().flatten().map(|b| b.inflate(-1.0, -1.0)).collect();
+    if !route_hits(&plain.points, &padded) && !route_hits(&plain.points, &own) {
+        return plain;
+    }
+    // The ends' own shapes are obstacles too (the route mustn't cut back through them).
+    let mut blocks = padded.clone();
+    for b in [start.bbox, end.bbox].into_iter().flatten() {
+        blocks.push(b.inflate(STUB - 2.0, STUB - 2.0).intersect(b.inflate(CLEARANCE - 1.0, CLEARANCE - 1.0)));
+    }
+    if blocks.iter().any(|r| r.contains(p1) || r.contains(p2)) {
+        return plain;
+    }
+    match grid_route(p1, start.dir, p2, -end.dir, &blocks) {
+        Some(path) => {
+            let mut pts = vec![start.point];
+            pts.extend(path);
+            pts.push(end.point);
+            simplify(ElbowRoute { points: pts, mid: None })
+        }
+        None => plain,
+    }
+}
+
+/// A* over the grid of lines through `from`, `to` and the edges of `blocks` (and the middles
+/// between neighbouring lines). Leaves `from` along `out` and reaches `to` moving along `arrive`.
+fn grid_route(from: Point, out: Vec2, to: Point, arrive: Vec2, blocks: &[Rect]) -> Option<Vec<Point>> {
+    use std::cmp::Ordering;
+    use std::collections::BinaryHeap;
+
+    fn lines(mut v: Vec<f64>) -> Vec<f64> {
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        let mids: Vec<f64> = v.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect();
+        v.extend(mids);
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        v
+    }
+    let mut xs = vec![from.x, to.x];
+    let mut ys = vec![from.y, to.y];
+    for r in blocks {
+        xs.extend([r.x0, r.x1]);
+        ys.extend([r.y0, r.y1]);
+    }
+    // A margin around everything, so a route can always go round the outside.
+    let all = blocks.iter().fold(Rect::from_points(from, to), |a, r| a.union(*r));
+    xs.extend([all.x0 - CLEARANCE, all.x1 + CLEARANCE]);
+    ys.extend([all.y0 - CLEARANCE, all.y1 + CLEARANCE]);
+    let (xs, ys) = (lines(xs), lines(ys));
+    let (nx, ny) = (xs.len(), ys.len());
+    let index = |v: &[f64], t: f64| v.iter().position(|&x| (x - t).abs() < 0.5);
+    let (si, sj) = (index(&xs, from.x)?, index(&ys, from.y)?);
+    let (ti, tj) = (index(&xs, to.x)?, index(&ys, to.y)?);
+    let inside = |p: Point| blocks.iter().any(|r| p.x > r.x0 + 1e-6 && p.x < r.x1 - 1e-6 && p.y > r.y0 + 1e-6 && p.y < r.y1 - 1e-6);
+    let pt = |i: usize, j: usize| Point::new(xs[i], ys[j]);
+    // Directions: 0 right, 1 left, 2 down, 3 up.
+    const STEP: [(isize, isize); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    let dir_of = |v: Vec2| if v.x > 0.5 { 0 } else if v.x < -0.5 { 1 } else if v.y > 0.5 { 2 } else { 3 };
+    let (d_out, d_in) = (dir_of(out), dir_of(arrive));
+    let state = |i: usize, j: usize, d: usize| (j * nx + i) * 4 + d;
+    let mut best = vec![f64::INFINITY; nx * ny * 4];
+    let mut prev = vec![usize::MAX; nx * ny * 4];
+
+    #[derive(PartialEq)]
+    struct Item(f64, usize);
+    impl Eq for Item {}
+    impl PartialOrd for Item {
+        fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+            Some(self.cmp(o))
+        }
+    }
+    impl Ord for Item {
+        fn cmp(&self, o: &Self) -> Ordering {
+            o.0.total_cmp(&self.0)
+        }
+    }
+    let h = |i: usize, j: usize| (xs[i] - to.x).abs() + (ys[j] - to.y).abs();
+    let s0 = state(si, sj, d_out);
+    best[s0] = 0.0;
+    let mut heap = BinaryHeap::new();
+    heap.push(Item(h(si, sj), s0));
+    let mut goal = None;
+    let mut pops = 0usize;
+    while let Some(Item(_, s)) = heap.pop() {
+        pops += 1;
+        if pops > 200_000 {
+            return None;
+        }
+        let (d, cell) = (s % 4, s / 4);
+        let (i, j) = (cell % nx, cell / nx);
+        if (i, j) == (ti, tj) && d == d_in {
+            goal = Some(s);
+            break;
+        }
+        let g = best[s];
+        for (nd, &(di, dj)) in STEP.iter().enumerate() {
+            // No turning back on the spot.
+            if (nd ^ 1) == d && nd / 2 == d / 2 {
+                continue;
+            }
+            let (ni, nj) = (i as isize + di, j as isize + dj);
+            if ni < 0 || nj < 0 || ni as usize >= nx || nj as usize >= ny {
+                continue;
+            }
+            let (ni, nj) = (ni as usize, nj as usize);
+            let (a, b) = (pt(i, j), pt(ni, nj));
+            if inside(b) && (ni, nj) != (ti, tj) || blocks.iter().any(|&r| segment_hits_rect(a, b, r)) {
+                continue;
+            }
+            let cost = g + a.distance(b) + if nd != d { BEND_COST } else { 0.0 };
+            let ns = state(ni, nj, nd);
+            if cost + 1e-9 < best[ns] {
+                best[ns] = cost;
+                prev[ns] = s;
+                heap.push(Item(cost + h(ni, nj), ns));
+            }
+        }
+    }
+    let mut s = goal?;
+    let mut path = vec![pt(ti, tj)];
+    while prev[s] != usize::MAX {
+        s = prev[s];
+        let cell = s / 4;
+        path.push(pt(cell % nx, cell / nx));
+    }
+    path.reverse();
+    Some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +680,60 @@ mod tests {
         let e: Element = serde_json::from_str(json).unwrap();
         assert!(e.start_binding.is_none() && e.bound_elements.is_empty());
         assert_eq!(e.style.arrow_type, crate::element::ArrowType::Straight);
+    }
+
+    fn bound(b: Rect, side: Side) -> ElbowEnd {
+        ElbowEnd { point: side_point(b, side, b.center(), GAP), dir: side.dir(), bbox: Some(b) }
+    }
+
+    #[test]
+    fn a_clear_route_is_the_plain_one() {
+        let (a, b) = (Rect::new(0.0, 0.0, 100.0, 60.0), Rect::new(300.0, 100.0, 400.0, 160.0));
+        let far = [Rect::new(0.0, 400.0, 100.0, 460.0)];
+        let plain = elbow(bound(a, Side::Right), bound(b, Side::Left), None);
+        let around = elbow_around(bound(a, Side::Right), bound(b, Side::Left), None, &far);
+        assert_eq!(plain.points, around.points);
+        assert!(around.mid.is_some(), "the middle segment stays draggable");
+    }
+
+    #[test]
+    fn a_route_goes_around_a_shape_in_the_way() {
+        // A, then B, then C in a row: A → C must not cut through B.
+        let (a, b, c) = (Rect::new(0.0, 0.0, 100.0, 60.0), Rect::new(200.0, -20.0, 300.0, 80.0), Rect::new(400.0, 0.0, 500.0, 60.0));
+        let r = elbow_around(bound(a, Side::Right), bound(c, Side::Left), None, &[b]);
+        assert!(orthogonal(&r.points), "{:?}", r.points);
+        assert!(!crosses(&r.points, b.inflate(CLEARANCE - 2.0, CLEARANCE - 2.0)), "{:?}", r.points);
+        assert!(!crosses(&r.points, a) && !crosses(&r.points, c));
+        // Leaves A to the right, arrives at C from the left.
+        let n = r.points.len();
+        assert!(r.points[1].x > r.points[0].x && r.points[n - 1].x > r.points[n - 2].x, "{:?}", r.points);
+        // Over or under B: four bends, no more.
+        assert!(n <= 8, "{:?}", r.points);
+    }
+
+    #[test]
+    fn no_way_round_keeps_the_plain_route() {
+        let (a, c) = (Rect::new(0.0, 0.0, 100.0, 60.0), Rect::new(400.0, 0.0, 500.0, 60.0));
+        // C's arrival point is inside an obstacle: nothing to find.
+        let wall = Rect::new(350.0, -100.0, 390.0, 200.0);
+        let plain = elbow(bound(a, Side::Right), bound(c, Side::Left), None);
+        let r = elbow_around(bound(a, Side::Right), bound(c, Side::Left), None, &[wall]);
+        assert_eq!(r.points, plain.points);
+    }
+
+    /// An end that leaves a box's bottom toward a box up and to the side: the plain route went
+    /// back through its own box; now it goes round.
+    #[test]
+    fn a_route_never_cuts_back_through_its_own_shapes() {
+        let core = Rect::new(0.0, 660.0, 260.0, 730.0);
+        let cpu = Rect::new(420.0, 720.0, 680.0, 780.0);
+        let a = ElbowEnd { point: Point::new(183.94, 734.0), dir: Side::Bottom.dir(), bbox: Some(core) };
+        let b = ElbowEnd { point: Point::new(483.4, 716.0), dir: Side::Top.dir(), bbox: Some(cpu) };
+        let obs = [Rect::new(420.0, 620.0, 680.0, 680.0), Rect::new(420.0, 520.0, 680.0, 580.0), Rect::new(420.0, 860.0, 680.0, 930.0), Rect::new(-30.0, 940.0, 230.0, 1010.0)];
+        let r = elbow_around(a, b, None, &obs);
+        assert!(orthogonal(&r.points));
+        for o in obs.iter().chain([&core, &cpu]) {
+            assert!(!crosses(&r.points, *o), "{o:?}: {:?}", r.points);
+        }
     }
 }

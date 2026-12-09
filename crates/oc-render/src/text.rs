@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use oc_model::TextAlign;
 use parley::fontique::Blob;
-use parley::{Alignment, AlignmentOptions, FontContext, FontFamily, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty};
+use parley::{Alignment, AlignmentOptions, FontContext, FontFamily, LayoutContext, LineHeight, OverflowWrap, PositionedLayoutItem, StyleProperty};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
@@ -83,6 +83,10 @@ pub fn layout_wrapped(text: &str, font_size: f64, align: TextAlign, max_width: O
     builder.push_default(StyleProperty::FontFamily(FontFamily::Source(Cow::Borrowed("Inter, system-ui, sans-serif"))));
     builder.push_default(StyleProperty::FontSize(font_size as f32));
     builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(LINE_HEIGHT as f32)));
+    // A word wider than the wrap width breaks inside it rather than sticking out (as in Excalidraw).
+    if max_width.is_some() {
+        builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
+    }
     let mut layout = builder.build(text);
     // Alignment is applied while breaking lines, relative to the longest line.
     let alignment = match align {
@@ -109,9 +113,52 @@ pub fn layout_wrapped(text: &str, font_size: f64, align: TextAlign, max_width: O
         }
     }
     let line_height = font_size * LINE_HEIGHT;
+    // A wrapped line's trailing space hangs past the wrap width and isn't part of the box.
+    let width = (if max_width.is_some() { layout.width() } else { layout.full_width() } as f64).max(1.0);
+    // With a wrap width parley aligns lines within it; the box is the longest line's width.
+    if let Some(w) = max_width {
+        let spare = (w.max(1.0) - width).max(0.0);
+        let shift = match align {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => spare / 2.0,
+            TextAlign::Right => spare,
+        };
+        if shift > 0.0 {
+            path.apply_affine(vello::kurbo::Affine::translate((-shift, 0.0)));
+        }
+    }
     TextLayout {
         path,
-        width: (layout.full_width() as f64).max(1.0),
+        width,
         height: (layout.height() as f64).max(line_height),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vello::kurbo::Shape;
+
+    #[test]
+    fn wrapped_centred_text_stays_in_its_box() {
+        for w in [None, Some(120.0), Some(400.0)] {
+            let l = layout_wrapped("oc-model: elements, undo history", 14.0, TextAlign::Center, w);
+            let b = l.path.bounding_box();
+            assert!(b.x0 > -0.5 && b.x1 < l.width + 0.5, "{w:?}: {b:?} in {}", l.width);
+            if let Some(w) = w {
+                assert!(l.width <= w + 0.5);
+            }
+        }
+        assert!(layout_wrapped("oc-model: elements, undo history", 14.0, TextAlign::Center, Some(120.0)).height > 40.0);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_wrap_breaks_inside_it() {
+        for w in [30.0, 60.0, 140.0] {
+            let l = layout_wrapped("Supercalifragilisticexpialidocious enough", 14.0, TextAlign::Center, Some(w));
+            assert!(l.width <= w + 0.5, "{w}: {}", l.width);
+            assert!(l.path.bounding_box().x1 <= w + 0.5);
+        }
     }
 }

@@ -4,8 +4,8 @@ A hand-drawn style whiteboard for the Mac, in the spirit of Excalidraw, that wor
 offline. Your drawings live in a library on your own disk: no account, no server, no network.
 
 <p align="center">
-  <img src="docs/snapshots/m3-sticky-image-light.png" width="49%" alt="A canvas with a sticky note and a picture, light">
-  <img src="docs/snapshots/m3-sticky-image-dark.png" width="49%" alt="The same canvas, dark">
+  <img src="docs/images/canvas-light.png" width="49%" alt="A canvas with a sticky note and a picture, light">
+  <img src="docs/images/canvas-dark.png" width="49%" alt="The same canvas, dark">
 </p>
 
 - **Native.** A SwiftUI and AppKit app for macOS 26 on Apple Silicon, with Liquid Glass panels, menus
@@ -74,6 +74,50 @@ Things to know about the alpha:
 Anything from Excalidraw that OpenCanvas has no equivalent for (embeds, for example) is listed in one
 alert after the import.
 
+## Agents and MCP
+
+OpenCanvas comes with `ocanvas`, a small command line tool and MCP server inside the app, so
+Claude Code and other agents can read and draw on your canvases. Everything stays on your Mac:
+agents talk to the running app over a Unix socket only your user can open, and the app is the only
+thing that writes your library. If the app isn't running, `ocanvas` starts it in the background.
+Closing the window keeps OpenCanvas running in the menu bar; ⌘Q quits it.
+
+Add it to Claude Code:
+
+```bash
+~/Applications/OpenCanvas.app/Contents/MacOS/ocanvas install-mcp
+```
+
+That runs this (use `--print` to just see it):
+
+```bash
+claude mcp add --scope user opencanvas -- ~/Applications/OpenCanvas.app/Contents/MacOS/ocanvas mcp
+```
+
+Other MCP clients: command `~/Applications/OpenCanvas.app/Contents/MacOS/ocanvas`, arguments `["mcp"]`.
+
+Tools: `list_spaces`, `list_canvases`, `create_canvas`, `open_canvas`, `get_canvas`,
+`get_selection`, `add_elements`, `update_elements`, `delete_elements`, `snapshot_png`,
+`import_excalidraw`, `export_excalidraw`. Agents can add boxes with labels, arrows bound to them,
+text, sticky notes and frames, change and delete shapes, and look at the result as a PNG.
+
+Each agent call is one undo step labelled with the agent's name ("Added by Claude Code"), so ⌘Z
+takes the whole edit back. The inspector shows the latest agent edit on the canvas with **Undo
+Edit** and **History**. Agent edits go to the canvas the window shows; an edit naming another
+canvas opens it first, so you see what changed.
+
+From a shell or a script (link it onto your PATH first, e.g.
+`ln -s ~/Applications/OpenCanvas.app/Contents/MacOS/ocanvas /usr/local/bin/ocanvas`):
+
+```bash
+ocanvas status
+echo '[{"type":"rectangle","ref":"a","x":0,"y":0,"label":"API"},
+       {"type":"ellipse","ref":"b","x":300,"y":0,"label":"DB"},
+       {"type":"arrow","start":{"ref":"a"},"end":{"ref":"b"}}]' | ocanvas add -
+ocanvas snapshot out.png
+ocanvas tools        # every tool with its JSON schema
+```
+
 ## Keyboard
 
 | Tools | | Edit and view | |
@@ -119,7 +163,9 @@ cargo test --workspace
 
 Rust unit tests cover the editor (tools, selection, groups, frames, arrows and their routing,
 snapping), the document model, storage, rendering and Excalidraw import and export, including real
-Excalidraw files in `crates/oc-ffi/tests/fixtures`.
+Excalidraw files in `crates/oc-ffi/tests/fixtures`. `crates/oc-ffi/tests/agent_socket.rs` drives
+the agent socket end to end, and `crates/oc-agent/tests/mcp_stdio.rs` runs a real MCP session
+against `ocanvas mcp`.
 
 The app also has a self-test that drives every tool with synthetic mouse and key events, exports
 files, re-imports them and checks the results. It uses its own library file, never yours:
@@ -147,20 +193,19 @@ crates/oc-store   SQLite library (WAL), migrations, background saving
 crates/oc-render  shapes (clean and sketchy), pen strokes, text (Inter), GPU and CPU drawing,
                   PNG and SVG export, dark-mode colours
 crates/oc-ffi     the editor (tools, gestures, selection, arrows, groups, frames), Excalidraw
-                  import/export, and the UniFFI interface the app calls
+                  import/export, the agent socket server, and the UniFFI interface the app calls
+crates/oc-agent   the agent protocol and tools, and `ocanvas` (CLI + stdio MCP server)
 Sources/OpenCanvas  the SwiftUI app: canvas view, toolbar, inspector, sidebar, menus, self-test
 ```
 
 Rendering goes through one `Painter` trait for the screen (vello on Metal), PNG export (vello_cpu)
-and SVG, so what you export is what you see. More detail is in [CLAUDE.md](CLAUDE.md), and the
-plans and status of each milestone are in [docs/stories](docs/stories).
+and SVG, so what you export is what you see. More detail is in [CLAUDE.md](CLAUDE.md).
 
 ## Status
 
 - Done: M1 canvas editor, M2 library (Spaces, sidebar, All Canvases, Focus Mode), connectors, M3
-  features (grid snap, export, groups, images, sticky notes, frames, SVG, Excalidraw).
-- Next: M4, agents and a local MCP server.
-- Backlog: [docs/stories/backlog.md](docs/stories/backlog.md).
+  features (grid snap, export, groups, images, sticky notes, frames, SVG, Excalidraw), M4 agents
+  and a local MCP server.
 
 ## Credits
 

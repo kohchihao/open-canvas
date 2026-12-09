@@ -14,6 +14,8 @@ use oc_store::{Camera as StoredCamera, Saver, Store};
 use vello::Scene as VelloScene;
 
 use crate::editor::{self, AlignTo, Editor, Frame, Handle, Hover, Order, Tool};
+
+mod agent;
 use crate::stats::{FrameStats, Recorder};
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,6 +337,8 @@ struct State {
     /// Points covered by the sidebar (left) and inspector (right).
     insets: (f64, f64),
     last_visible: usize,
+    /// Agents: the socket and what they changed (see session/agent.rs).
+    agent: agent::AgentLog,
 }
 
 #[derive(uniffi::Object)]
@@ -569,6 +573,7 @@ impl CanvasSession {
                 auto_camera: None,
                 insets: (0.0, 0.0),
                 last_visible: 0,
+                agent: agent::AgentLog::default(),
             }),
         }))
     }

@@ -131,7 +131,14 @@ pub enum Kind {
     Arrow { points: Vec<[f64; 2]> },
     /// Points with pressure (x, y, pressure 0..1).
     Freedraw { points: Vec<[f64; 3]>, simulate_pressure: bool },
-    Text { text: String, font_size: f64, align: TextAlign },
+    /// `wrap`: lines break at this width (a box's label); otherwise only at line breaks.
+    Text {
+        text: String,
+        font_size: f64,
+        align: TextAlign,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wrap: Option<f64>,
+    },
     /// A picture; its bytes are stored once per library under `file_id` (SHA-256 hex).
     Image { file_id: String },
     /// A sticky note: a coloured card with text wrapped inside it.

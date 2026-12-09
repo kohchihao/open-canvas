@@ -1,0 +1,23 @@
+[package]
+name = "oc-agent"
+description = "OpenCanvas agent protocol (socket to the running app), the ocanvas CLI and its MCP server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["cli"]
+# The ocanvas binary: CLI and stdio MCP server. The app's core uses only the protocol.
+cli = ["dep:rmcp", "dep:tokio", "dep:base64"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io"], optional = true }
+tokio = { version = "1", features = ["rt", "macros", "io-std", "process", "time"], optional = true }
+base64 = { version = "0.22", optional = true }
+
+[[bin]]
+name = "ocanvas"
+required-features = ["cli"]

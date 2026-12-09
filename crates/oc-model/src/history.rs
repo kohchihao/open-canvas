@@ -188,6 +188,11 @@ impl Document {
         Some((label, saved))
     }
 
+    /// How many steps can be undone (tells whether a step is still the latest).
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
     pub fn undo_label(&self) -> Option<&str> {
         self.undo.last().map(|t| t.label.as_str())
     }

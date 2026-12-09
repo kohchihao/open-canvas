@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 /// An editor without grid snapping (most tests place shapes off the grid).
 fn ed() -> Editor {
@@ -970,4 +971,113 @@ fn arrows_get_a_head_at_both_ends_and_undo_back_to_one() {
     assert_eq!(e.doc.undo_label(), Some("Change Arrowheads"));
     e.undo();
     assert!(!e.doc.scene.get(&id).unwrap().style.start_head);
+}
+
+/// Does any segment of `pts` pass through the inside of `b`?
+fn route_crosses(pts: &[Point], b: Rect) -> bool {
+    let b = b.inset(-1.0);
+    pts.windows(2).any(|w| (0..=40).any(|i| b.contains(w[0].lerp(w[1], i as f64 / 40.0))))
+}
+
+/// Elbow arrows from one box to several don't cut through the other targets (both layouts the
+/// architecture diagram tried on 8 Dec), and still leave and arrive at right angles.
+#[test]
+fn elbow_fan_out_goes_around_the_other_targets() {
+    let layouts = [
+        // The core left, three targets stacked to its right.
+        json!([
+            {"type": "rectangle", "ref": "core", "x": 0, "y": 660, "width": 260, "height": 70},
+            {"type": "rectangle", "ref": "t1", "x": 420, "y": 520, "width": 260, "height": 60},
+            {"type": "rectangle", "ref": "t2", "x": 420, "y": 620, "width": 260, "height": 60},
+            {"type": "rectangle", "ref": "t3", "x": 420, "y": 720, "width": 260, "height": 60},
+        ]),
+        // The core above, three targets in a row below it.
+        json!([
+            {"type": "rectangle", "ref": "core", "x": 0, "y": 540, "width": 260, "height": 80},
+            {"type": "rectangle", "ref": "t1", "x": 0, "y": 700, "width": 200, "height": 70},
+            {"type": "rectangle", "ref": "t2", "x": 240, "y": 700, "width": 200, "height": 70},
+            {"type": "rectangle", "ref": "t3", "x": 480, "y": 700, "width": 200, "height": 70},
+        ]),
+    ];
+    for (n, shapes) in layouts.into_iter().enumerate() {
+        let mut e = ed();
+        let mut specs = shapes.as_array().unwrap().clone();
+        for t in ["t1", "t2", "t3"] {
+            specs.push(json!({"type": "arrow", "ref": format!("a-{t}"), "arrow_type": "elbow", "start": {"ref": "core"}, "end": {"ref": t}}));
+        }
+        let added = e.agent_add(&specs, "Added").unwrap();
+        let boxes: Vec<(String, Rect)> = ["core", "t1", "t2", "t3"]
+            .iter()
+            .map(|r| {
+                let b = e.doc.scene.get(&added.refs[*r]).unwrap();
+                (r.to_string(), b.world_bounds())
+            })
+            .collect();
+        for t in ["t1", "t2", "t3"] {
+            let pts = e.doc.scene.get(&added.refs[&format!("a-{t}")]).unwrap().world_points();
+            assert!(pts.windows(2).all(|w| (w[0].x - w[1].x).abs() < 1e-6 || (w[0].y - w[1].y).abs() < 1e-6), "layout {n}, {t}: {pts:?}");
+            for (name, b) in &boxes {
+                if name != "core" && name != t {
+                    assert!(!route_crosses(&pts, *b), "layout {n}: the arrow to {t} cuts through {name}: {pts:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Moving a shape re-routes its elbow arrows around what is now in the way.
+#[test]
+fn elbow_arrows_reroute_around_a_shape_moved_into_their_way() {
+    let mut e = ed();
+    let added = e
+        .agent_add(
+            json!([
+                {"type": "rectangle", "ref": "a", "x": 0, "y": 0, "width": 100, "height": 60},
+                {"type": "rectangle", "ref": "c", "x": 500, "y": 0, "width": 100, "height": 60},
+                {"type": "rectangle", "ref": "b", "x": 240, "y": 300, "width": 100, "height": 100},
+                {"type": "arrow", "ref": "l", "arrow_type": "elbow", "start": {"ref": "a"}, "end": {"ref": "c"}}
+            ])
+            .as_array()
+            .unwrap(),
+            "Added",
+        )
+        .unwrap();
+    let (b, l) = (added.refs["b"].clone(), added.refs["l"].clone());
+    let straight = e.doc.scene.get(&l).unwrap().world_points();
+    assert_eq!(straight.len(), 2, "nothing in the way: one straight run {straight:?}");
+    e.agent_update(json!([{"id": b, "y": -20}]).as_array().unwrap(), "Moved").unwrap();
+    let pts = e.doc.scene.get(&l).unwrap().world_points();
+    assert!(!route_crosses(&pts, e.doc.scene.get(&b).unwrap().world_bounds()), "{pts:?}");
+    e.undo();
+    assert_eq!(e.doc.scene.get(&l).unwrap().world_points(), straight);
+}
+
+/// Routing stays cheap in a big scene: dragging a shape with ten elbow arrows through a crowd.
+#[test]
+fn elbow_routing_in_a_crowded_scene_is_fast() {
+    let mut e = ed();
+    let mut specs = Vec::new();
+    for i in 0..100 {
+        for j in 0..100 {
+            specs.push(json!({"type": "rectangle", "x": i * 140, "y": j * 120, "width": 80, "height": 60}));
+        }
+    }
+    for chunk in specs.chunks(2000) {
+        e.agent_add(chunk, "Crowd").unwrap();
+    }
+    let mut specs = vec![json!({"type": "rectangle", "ref": "hub", "x": 7000, "y": 6000, "width": 80, "height": 60})];
+    for k in 0..10 {
+        specs.push(json!({"type": "ellipse", "ref": format!("t{k}"), "x": 6500 + k * 140, "y": 6600, "width": 60, "height": 40}));
+        specs.push(json!({"type": "arrow", "arrow_type": "elbow", "start": {"ref": "hub"}, "end": {"ref": format!("t{k}")}}));
+    }
+    let added = e.agent_add(&specs, "Hub").unwrap();
+    assert!(e.doc.scene.len_live() > 10_000);
+    let hub = added.refs["hub"].clone();
+    let t = std::time::Instant::now();
+    for step in 0..20 {
+        e.agent_update(json!([{"id": hub, "x": 7000 + step * 7, "y": 6000 - step * 5}]).as_array().unwrap(), "Moved").unwrap();
+    }
+    let per = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    eprintln!("re-routing 10 elbow arrows among 10k shapes: {per:.2} ms per move");
+    assert!(per < if cfg!(debug_assertions) { 250.0 } else { 16.0 }, "{per:.2} ms per move");
 }

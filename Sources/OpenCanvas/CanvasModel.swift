@@ -58,6 +58,15 @@ final class CanvasModel {
     var adapter = "?"
     /// Set when the library could not be opened and a temporary one is in use.
     var storeWarning: String?
+    /// Agents' changes to the open canvas, newest first (the inspector's card).
+    var agentActivity: [AgentActivity] = []
+    /// The core's agent change counter when last read.
+    @ObservationIgnored var agentVersion: UInt64 = 0
+    /// Where agents connect, when this app serves them.
+    @ObservationIgnored var agentSocket: String?
+    /// Opens (or brings back) the main window: the Dock icon and the menu bar item use it.
+    @ObservationIgnored var openMainWindow: (() -> Void)?
+    @ObservationIgnored var launchTasksStarted = false
     /// True while a text view is open on the canvas: single-key tool shortcuts are off.
     var editingText = false
     /// The canvas view, for text editing and the responder chain.
@@ -142,6 +151,8 @@ final class CanvasModel {
         if v != state.version {
             state = session.state()
             loadMissingImages()
+            // Undo and new edits change whether the latest agent edit can still be undone.
+            if !agentActivity.isEmpty { agentActivity = session.agentActivity() }
         }
         let z = session.zoom()
         if abs(z - zoom) > 1e-9 { zoom = z }

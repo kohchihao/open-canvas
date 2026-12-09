@@ -25,3 +25,6 @@ serde_json = { workspace = true }
 # Excalidraw PNGs carry their scene zlib-compressed.
 miniz_oxide = "0.8"
 vello = { workspace = true }
+# The agent protocol (the socket server lives in session/agent.rs).
+oc-agent = { path = "../oc-agent", default-features = false }
+libc = "0.2"

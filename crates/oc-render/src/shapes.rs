@@ -100,8 +100,8 @@ pub fn build(e: &Element) -> Built {
             let path = freehand::outline(points, pen_size(sw), *simulate_pressure);
             prims.push(Prim { path, paint: Paint::Fill, color: stroke_color });
         }
-        Kind::Text { text, font_size, align } => {
-            let t = text::layout(text, *font_size, *align);
+        Kind::Text { text, font_size, align, wrap } => {
+            let t = text::layout_wrapped(text, *font_size, *align, *wrap);
             prims.push(Prim { path: t.path, paint: Paint::Fill, color: stroke_color });
         }
         Kind::Line { .. } | Kind::Arrow { .. } => {
@@ -282,7 +282,7 @@ mod tests {
             // An elbow route.
             Kind::Arrow { points: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 80.0], [120.0, 80.0]] },
             Kind::Freedraw { points: vec![[0.0, 0.0, 0.5], [40.0, 30.0, 0.5], [120.0, 80.0, 0.5]], simulate_pressure: true },
-            Kind::Text { text: "Hello\nworld".into(), font_size: 20.0, align: TextAlign::Center },
+            Kind::Text { text: "Hello\nworld".into(), font_size: 20.0, align: TextAlign::Center, wrap: None },
         ];
         for look in [Look::Clean, Look::Sketchy] {
             for fill_style in [FillStyle::None, FillStyle::Hachure, FillStyle::CrossHatch, FillStyle::Solid] {

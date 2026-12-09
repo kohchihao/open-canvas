@@ -29,6 +29,7 @@ struct EditorView: View {
     @Bindable var model: CanvasModel
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let p = Palette.of(scheme)
@@ -85,6 +86,10 @@ struct EditorView: View {
             if (n.object as? NSWindow) === model.canvasView?.window { model.fullScreen = false }
         }
         .task {
+            model.openMainWindow = { [openWindow] in openWindow(id: "main") }
+            // The window comes back after being closed (the app stays running): start these once.
+            guard !model.launchTasksStarted else { return }
+            model.launchTasksStarted = true
             model.startIfBenchmarkRequested()
             model.startSelfTestIfRequested()
         }

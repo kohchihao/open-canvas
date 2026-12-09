@@ -138,8 +138,8 @@ fn unwrap_png_payload(t: &str) -> Option<String> {
 
 /// Re-measures a text in Inter, keeping the side it is aligned to.
 fn remeasure(e: &mut Element) {
-    if let Kind::Text { text, font_size, align } = &e.kind {
-        let t = text::layout(text, *font_size, *align);
+    if let Kind::Text { text, font_size, align, wrap } = &e.kind {
+        let t = text::layout_wrapped(text, *font_size, *align, *wrap);
         match align {
             TextAlign::Center => e.x += (e.width - t.width) / 2.0,
             TextAlign::Right => e.x += e.width - t.width,
@@ -261,7 +261,7 @@ fn convert(root: &Value) -> Imported {
                     Some("right") => TextAlign::Right,
                     _ => TextAlign::Left,
                 };
-                Kind::Text { text: body, font_size: size, align }
+                Kind::Text { text: body, font_size: size, align, wrap: None }
             }
             "image" => match s(v, "fileId") {
                 Some(id) if have_file.contains(id) => Kind::Image { file_id: id.to_string() },
@@ -278,8 +278,10 @@ fn convert(root: &Value) -> Imported {
         };
         let mut e = Element::new(kind, rect, style, z);
         e.id = s(v, "id").map(str::to_string).unwrap_or_else(new_id);
-        e.x = f(v, "x", 0.0);
-        e.y = f(v, "y", 0.0);
+        // `new` already put a line's points' box at (0, 0), moving its origin by as much.
+        let r = rect.abs();
+        e.x = f(v, "x", 0.0) + (e.x - r.x0);
+        e.y = f(v, "y", 0.0) + (e.y - r.y0);
         e.angle = f(v, "angle", 0.0);
         e.locked = v.get("locked").and_then(Value::as_bool).unwrap_or(false);
         e.group_ids = v
@@ -353,16 +355,8 @@ fn convert(root: &Value) -> Imported {
             out[ci].style.stroke = t.style.stroke.clone();
             continue;
         }
-        if let Kind::Text { text, font_size, align } = &mut t.kind {
-            *align = TextAlign::Center;
-            let l = text::layout(text, *font_size, TextAlign::Center);
-            let c = out[ci].transform() * Point::new(out[ci].width / 2.0, out[ci].height / 2.0);
-            t.x = c.x - l.width / 2.0;
-            t.y = c.y - l.height / 2.0;
-            t.width = l.width;
-            t.height = l.height;
-            t.angle = out[ci].angle;
-        }
+        // Wrapped to fit inside, as Excalidraw does.
+        crate::editor::labels::fit_label(&out[ci], &mut t);
         let g = new_id();
         t.group_ids = out[ci].group_ids.clone();
         t.group_ids.insert(0, g.clone());
@@ -573,7 +567,7 @@ pub fn export(elements: &[Element], mut file: impl FnMut(&str) -> Option<(String
                 m.insert("lastCommittedPoint".into(), Value::Null);
                 out.push(Value::Object(m));
             }
-            Kind::Text { text: body, font_size, align } => {
+            Kind::Text { text: body, font_size, align, .. } => {
                 let mut m = base(e, "text", &bound);
                 text_fields(&mut m, body, *font_size, *align, None);
                 out.push(Value::Object(m));
@@ -928,5 +922,50 @@ mod tests {
                 "{l:?} in {b:?}");
         assert!(matches!(&get("NfuJS2P-8065ocokxT5Xq").kind, Kind::Text { text, .. } if text == "MyMezaDex"));
         assert!(matches!(get("7vUIdvQnK8uL-HtMZSpO2").kind, Kind::Line { .. }));
+    }
+
+    /// A second ⌘C from excalidraw.com (Marcus, 9 Dec): two tall boxes whose elbow arrows (bindings
+    /// with `mode: "orbit"`) merge into a wide box with a divider line. Its wide sketchy box drew a
+    /// sweep on the GPU (see `painter::split_long_curves`).
+    #[test]
+    fn real_clipboard_with_merging_elbows() {
+        let i = import(include_bytes!("../tests/fixtures/clipboard-elbows.json")).unwrap();
+        assert_eq!(i.elements.len(), 6);
+        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        let get = |id: &str| i.elements.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} missing"));
+        let bottom = get("-ZKf3Ks54pTZEOjjCB8cL").world_bounds();
+        let mut ends = Vec::new();
+        for (arrow, from) in [("wZFmwHuK7SDQItildCSC2", "pab7gZCvh3hTfVwkPnBrx"), ("v5LW73qV1u06TlRnBcqI_", "Fb35OdFCPnpq-kYoz2QO0")] {
+            let a = get(arrow);
+            assert_eq!(a.style.arrow_type, oc_model::ArrowType::Elbow);
+            assert_eq!(a.start_binding.as_ref().map(|b| b.element_id.as_str()), Some(from));
+            assert_eq!(a.end_binding.as_ref().map(|b| b.element_id.as_str()), Some("-ZKf3Ks54pTZEOjjCB8cL"));
+            let pts = a.world_points();
+            let (s, e) = (pts[0], *pts.last().unwrap());
+            // Down from the middle of its box's bottom, into the middle of the wide box's top.
+            let top = get(from).world_bounds();
+            assert!((s.x - top.center().x).abs() < 1.0 && (s.y - top.y1).abs() < 8.0, "{s:?} from {top:?}");
+            assert!((e.x - bottom.center().x).abs() < 1.0 && (e.y - bottom.y0).abs() < 8.0, "{e:?} into {bottom:?}");
+            ends.push(e);
+        }
+        assert!(ends[0].distance(ends[1]) < 1.0, "the arrows merge: {ends:?}");
+        let line = get("4rqL4aQn-cxYsxQ2r1LSF").world_bounds();
+        assert!(line.x0 >= bottom.x0 && line.x1 <= bottom.x1 && line.y0 > bottom.y0 && line.y1 < bottom.y1, "{line:?} in {bottom:?}");
+    }
+}
+
+#[cfg(test)]
+mod lines_drawn_left_or_up {
+    /// Excalidraw keeps a line's first point at (0, 0) and the others relative to it, so a line
+    /// drawn left or up has negative points; it must come in where it was.
+    #[test]
+    fn keep_their_place() {
+        let scene = r##"{"type":"excalidraw","version":2,"elements":[
+          {"id":"a","type":"arrow","x":282,"y":622,"width":131,"height":95,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":0,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":3,"points":[[0,0],[-131,95]],"isDeleted":false,"endArrowhead":"arrow","startArrowhead":null},
+          {"id":"b","type":"line","x":100,"y":100,"width":50,"height":60,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":0,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":3,"points":[[0,0],[-50,-60]],"isDeleted":false}]}"##;
+        let im = super::import(scene.as_bytes()).unwrap();
+        let pts = |i: usize| im.elements[i].world_points().iter().map(|p| (p.x.round(), p.y.round())).collect::<Vec<_>>();
+        assert_eq!(pts(0), vec![(282.0, 622.0), (151.0, 717.0)]);
+        assert_eq!(pts(1), vec![(100.0, 100.0), (50.0, 40.0)]);
     }
 }
