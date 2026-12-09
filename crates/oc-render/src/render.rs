@@ -49,7 +49,7 @@ fn shape_key(e: &Element) -> u64 {
             simulate_pressure.hash(&mut h);
             points.iter().for_each(|p| p.iter().for_each(|v| f(*v, &mut h)));
         }
-        Kind::Text { text, font_size, align, wrap } => {
+        Kind::Text { text, font_size, align, wrap, .. } => {
             7u8.hash(&mut h);
             text.hash(&mut h);
             f(*font_size, &mut h);

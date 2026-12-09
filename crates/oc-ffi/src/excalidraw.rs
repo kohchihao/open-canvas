@@ -8,7 +8,7 @@ use oc_model::connect;
 use oc_model::element::{new_id, now_ms};
 use oc_model::exchange::{base64_decode, base64_encode};
 use oc_model::kurbo::{Point, Rect};
-use oc_model::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign, geom, zindex};
+use oc_model::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign, VerticalAlign, geom, zindex};
 use oc_render::text;
 use serde_json::{Value, json};
 
@@ -136,9 +136,13 @@ fn unwrap_png_payload(t: &str) -> Option<String> {
     String::from_utf8(data).ok()
 }
 
-/// Re-measures a text in Inter, keeping the side it is aligned to.
+/// Re-measures a text in Inter, keeping the side it is aligned to. Free text has no top or
+/// bottom to keep to.
 fn remeasure(e: &mut Element) {
-    if let Kind::Text { text, font_size, align, wrap } = &e.kind {
+    if let Kind::Text { valign, .. } = &mut e.kind {
+        *valign = VerticalAlign::Middle;
+    }
+    if let Kind::Text { text, font_size, align, wrap, .. } = &e.kind {
         let t = text::layout_wrapped(text, *font_size, *align, *wrap);
         match align {
             TextAlign::Center => e.x += (e.width - t.width) / 2.0,
@@ -263,7 +267,12 @@ fn convert(root: &Value) -> Imported {
                     Some("right") => TextAlign::Right,
                     _ => TextAlign::Left,
                 };
-                Kind::Text { text: body, font_size: size, align, wrap: None }
+                let valign = match s(v, "verticalAlign") {
+                    Some("top") => VerticalAlign::Top,
+                    Some("bottom") => VerticalAlign::Bottom,
+                    _ => VerticalAlign::Middle,
+                };
+                Kind::Text { text: body, font_size: size, align, wrap: None, valign }
             }
             "image" => match s(v, "fileId") {
                 Some(id) if have_file.contains(id) => Kind::Image { file_id: id.to_string() },
@@ -342,7 +351,7 @@ fn convert(root: &Value) -> Imported {
         out.push(e);
     }
 
-    // Text inside a shape: centred on it and grouped with it, so they move together.
+    // Text inside a shape: placed in it as Excalidraw aligns it, and grouped with it, so they move together.
     let index: HashMap<String, usize> = out.iter().enumerate().map(|(i, e)| (e.id.clone(), i)).collect();
     for (mut t, container) in contained {
         let Some(&ci) = index.get(&container) else {
@@ -364,8 +373,8 @@ fn convert(root: &Value) -> Imported {
         t.group_ids.insert(0, g.clone());
         out[ci].group_ids.insert(0, g);
         t.frame_id = out[ci].frame_id.clone();
-        // Just above its container.
-        let next = out.get(ci + 1).map(|e| e.z.clone());
+        // Just above its container, below whatever came next (labels already placed included).
+        let next = out.iter().map(|e| &e.z).filter(|z| **z > out[ci].z).min().cloned();
         let z = zindex::key_between(Some(&out[ci].z), next.as_deref());
         t.z = z;
         out.push(t);
@@ -672,6 +681,24 @@ mod tests {
       "appState": {"viewBackgroundColor": "#ffffff"},
       "files": {"file1": {"mimeType":"image/png","id":"file1","dataURL":"data:image/png;base64,iVBORw0KGgo="}}
     }"##;
+
+    /// Labels keep their place in their boxes, and each sits just above its own box, even when
+    /// every label comes after every box in the file.
+    #[test]
+    fn labels_keep_their_alignment_and_stack_on_their_boxes() {
+        let boxes = |id: &str, x: f64, label: &str| format!(
+            r#"{{"id":"{id}","type":"rectangle","x":{x},"y":0,"width":200,"height":100,"boundElements":[{{"id":"{label}","type":"text"}}]}}"#);
+        let label = |id: &str, box_id: &str, ta: &str, va: &str| format!(
+            r#"{{"id":"{id}","type":"text","x":0,"y":0,"width":50,"height":25,"text":"Hi","fontSize":20,"textAlign":"{ta}","verticalAlign":"{va}","containerId":"{box_id}"}}"#);
+        let doc = format!(
+            r#"{{"type":"excalidraw","elements":[{},{},{},{}]}}"#,
+            boxes("b1", 0.0, "t1"), boxes("b2", 300.0, "t2"), label("t1", "b1", "left", "top"), label("t2", "b2", "right", "bottom"));
+        let i = import(doc.as_bytes()).unwrap();
+        let (b1, b2, t1, t2) = (get(&i, "b1"), get(&i, "b2"), get(&i, "t1"), get(&i, "t2"));
+        assert_eq!((t1.x, t1.y), (5.0, 5.0));
+        assert!((t2.x + t2.width - 495.0).abs() < 1e-9 && (t2.y + t2.height - 95.0).abs() < 1e-9);
+        assert!(b1.z < t1.z && t1.z < b2.z && b2.z < t2.z, "{} {} {} {}", b1.z, t1.z, b2.z, t2.z);
+    }
 
     fn get<'a>(i: &'a Imported, id: &str) -> &'a Element {
         i.elements.iter().find(|e| e.id == id).unwrap()

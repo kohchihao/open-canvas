@@ -51,6 +51,22 @@ pub enum TextAlign {
     Right,
 }
 
+/// Where a box's label sits between the box's top and bottom (Excalidraw's `verticalAlign`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerticalAlign {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+
+impl VerticalAlign {
+    pub fn is_middle(&self) -> bool {
+        *self == VerticalAlign::Middle
+    }
+}
+
 /// How a line or arrow runs between its ends: straight, or orthogonal (elbow).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,6 +167,9 @@ pub enum Kind {
         align: TextAlign,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wrap: Option<f64>,
+        /// A label's place in its box, top to bottom.
+        #[serde(default, skip_serializing_if = "VerticalAlign::is_middle")]
+        valign: VerticalAlign,
     },
     /// A picture; its bytes are stored once per library under `file_id` (SHA-256 hex).
     Image { file_id: String },
