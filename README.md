@@ -4,8 +4,8 @@ A hand-drawn style whiteboard for the Mac, in the spirit of Excalidraw, that wor
 offline. Your drawings live in a library on your own disk: no account, no server, no network.
 
 <p align="center">
-  <img src="docs/snapshots/m3-sticky-image-light.png" width="49%" alt="A canvas with a sticky note and a picture, light">
-  <img src="docs/snapshots/m3-sticky-image-dark.png" width="49%" alt="The same canvas, dark">
+  <img src="docs/images/canvas-light.png" width="49%" alt="A canvas with a sticky note and a picture, light">
+  <img src="docs/images/canvas-dark.png" width="49%" alt="The same canvas, dark">
 </p>
 
 - **Native.** A SwiftUI and AppKit app for macOS 26 on Apple Silicon, with Liquid Glass panels, menus
@@ -199,15 +199,13 @@ Sources/OpenCanvas  the SwiftUI app: canvas view, toolbar, inspector, sidebar, m
 ```
 
 Rendering goes through one `Painter` trait for the screen (vello on Metal), PNG export (vello_cpu)
-and SVG, so what you export is what you see. More detail is in [CLAUDE.md](CLAUDE.md), and the
-plans and status of each milestone are in [docs/stories](docs/stories).
+and SVG, so what you export is what you see. More detail is in [CLAUDE.md](CLAUDE.md).
 
 ## Status
 
 - Done: M1 canvas editor, M2 library (Spaces, sidebar, All Canvases, Focus Mode), connectors, M3
   features (grid snap, export, groups, images, sticky notes, frames, SVG, Excalidraw), M4 agents
   and a local MCP server.
-- Backlog: [docs/stories/backlog.md](docs/stories/backlog.md).
 
 ## Credits
 

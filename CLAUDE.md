@@ -2,7 +2,7 @@
 
 Offline, local-first Excalidraw-style whiteboard for macOS 26+ on Apple Silicon. Rust core
 (document, hand-drawn geometry, vello rendering) behind a UniFFI bridge, SwiftUI/AppKit shell.
-No Xcode project: Cargo + SwiftPM + `build.sh`. Status: M1 canvas editor done (docs/stories/M1.md, numbers in docs/RESULTS.md); M2 library
+No Xcode project: Cargo + SwiftPM + `build.sh`. Status (the stories are local files, not in git): M1 canvas editor done (docs/stories/M1.md, numbers in docs/RESULTS.md); M2 library
 (sidebar, Spaces, home, Focus Mode) in docs/stories/M2-status.md; connectors (binding, following, elbow arrows) in docs/stories/connectors.md; M3 Features (grid snap, export selection, groups, images, sticky notes, frames, SVG/Excalidraw; done) in docs/stories/M3.md; M4 agents and MCP (`ocanvas`, done) in docs/stories/M4.md; backlog in docs/stories/backlog.md.
 
 ## Layout
@@ -61,3 +61,5 @@ Swift tools 6.2 (Swift 6 language mode everywhere, app target uses `.defaultIsol
 - `OPENCANVAS_STORE` points the app at another library file; tests and the self-test never touch the real one.
   The agent socket is `$OPENCANVAS_SOCKET`, else the store path + `.sock`; `ocanvas` with either set starts a separate instance.
 - Closing the window doesn't quit (menu bar item); the self-test quits with `NSApp.terminate`.
+- `docs/snapshots/` and `docs/stories/` are local testing docs: git ignores them, so never commit
+  them (Marcus, 9 Dec). Pictures the README shows go in `docs/images/`.
