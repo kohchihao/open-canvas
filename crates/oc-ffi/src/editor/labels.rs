@@ -8,7 +8,7 @@ use oc_render::text;
 use super::Editor;
 
 /// Room between a label and its box's outline.
-pub const LABEL_PADDING: f64 = 10.0;
+pub const LABEL_PADDING: f64 = 5.0;
 
 /// The widest a label's lines may be inside `b`.
 pub fn label_wrap(b: &Element) -> f64 {

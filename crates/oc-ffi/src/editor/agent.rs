@@ -1183,7 +1183,7 @@ mod tests {
         assert!(edit.centered && edit.wrap.is_some());
         e.commit_text("A label long enough to need a second line");
         let (_, t) = label_text(&e, &a).expect("the text is the box's label");
-        assert!(t.height > 14.0 * text::LINE_HEIGHT * 1.5 && t.width <= 140.0 + 0.5);
+        assert!(t.height > 14.0 * text::LINE_HEIGHT * 1.5 && t.width <= 160.0 - 2.0 * super::super::labels::LABEL_PADDING + 0.5);
         // Moving the box takes it along (it is one group).
         e.agent_update(json!([{"id": a, "x": 200}]).as_array().unwrap(), "Changed").unwrap();
         assert!((label_text(&e, &a).unwrap().1.center().x - 280.0).abs() < 0.01);
@@ -1255,5 +1255,25 @@ mod tests {
             .collect();
         again.agent_add(&reread, "Added by Test").unwrap();
         assert_eq!(again.doc.scene.live().count(), 3);
+    }
+
+    #[test]
+    fn a_narrowed_box_keeps_even_long_words_inside() {
+        for kind in ["rectangle", "ellipse", "diamond"] {
+            let mut e = ed();
+            let added = e
+                .agent_add(json!([{"type": kind, "ref": "a", "x": 0, "y": 0, "width": 200, "height": 100, "label": "Supercalifragilistic architecture"}]).as_array().unwrap(), "Added")
+                .unwrap();
+            let a = added.refs["a"].clone();
+            for w in [200.0, 120.0, 80.0] {
+                e.agent_update(json!([{"id": a, "width": w}]).as_array().unwrap(), "Changed").unwrap();
+                let el = e.doc.scene.get(&a).unwrap().clone();
+                let b = el.world_bounds();
+                let (_, t) = label_text(&e, &a).unwrap();
+                let inner = super::super::labels::label_wrap(&el);
+                assert!(t.width <= inner + 0.5, "{kind} at {w}: label {} wide, room for {inner}", t.width);
+                assert!((t.world_bounds().center().x - b.center().x).abs() < 0.5, "{kind} at {w}: off centre");
+            }
+        }
     }
 }
