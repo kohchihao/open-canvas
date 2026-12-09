@@ -347,6 +347,11 @@ pub struct CanvasSession {
 }
 
 impl CanvasSession {
+    /// Whether drags snap to the grid now (for tests; the app sets it with `set_snap`).
+    pub fn snaps(&self) -> bool {
+        self.lock().ed.snap
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         // A panic while drawing must not wedge the UI: keep using the state.
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -1385,9 +1390,11 @@ impl CanvasSession {
         let info = store.canvas_info(canvas_id).map_err(CanvasError::Store)?;
         let elements = store.load_elements(canvas_id).map_err(CanvasError::Store)?;
         store.mark_opened(canvas_id).map_err(CanvasError::Store)?;
-        let tool = s.ed.tool;
+        let (tool, snap) = (s.ed.tool, s.ed.snap);
         let mut ed = Editor::new(Scene::from_elements(elements));
+        // The tool and the Snap to Grid setting carry over to the canvas opened.
         ed.tool = tool;
+        ed.snap = snap;
         let stored = info.camera.map(|c| editor::Camera {
             pan: Vec2::new(c.pan_x, c.pan_y),
             zoom: c.zoom.clamp(editor::MIN_ZOOM, editor::MAX_ZOOM),
