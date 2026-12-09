@@ -2,7 +2,8 @@
 //! just the two), centred in it and wrapped to fit. Agents, Excalidraw import and typing into a
 //! box make them; moving, resizing and deleting the box take the label along.
 
-use oc_model::{Element, Kind, TextAlign};
+use oc_model::kurbo::Rect;
+use oc_model::{Element, Kind, TextAlign, VerticalAlign};
 use oc_render::text;
 
 use super::Editor;
@@ -10,31 +11,51 @@ use super::Editor;
 /// Room between a label and its box's outline.
 pub const LABEL_PADDING: f64 = 5.0;
 
-/// The widest a label's lines may be inside `b`.
-pub fn label_wrap(b: &Element) -> f64 {
-    let w = b.width.abs();
-    let inner = match b.kind {
-        // The widest band of an ellipse or diamond that leaves room above and below.
-        Kind::Ellipse => w * 0.72,
-        Kind::Diamond => w * 0.5,
-        _ => w,
+/// Where a label may sit inside `b` (unrotated), as Excalidraw lays it out (`getContainerCoords`,
+/// `getBoundTextMaxWidth`, `getBoundTextMaxHeight`): the padded box, the rectangle inscribed in
+/// an ellipse, or the middle half of a diamond.
+pub fn label_area(b: &Element) -> Rect {
+    let (w, h) = (b.width.abs(), b.height.abs());
+    let x = b.x.min(b.x + b.width);
+    let y = b.y.min(b.y + b.height);
+    let p = LABEL_PADDING;
+    let s = std::f64::consts::SQRT_2;
+    let (ox, oy, mw, mh) = match b.kind {
+        Kind::Ellipse => (p + w / 2.0 * (1.0 - s / 2.0), p + h / 2.0 * (1.0 - s / 2.0), (w / 2.0 * s).round() - 2.0 * p, (h / 2.0 * s).round() - 2.0 * p),
+        Kind::Diamond => (p + w / 4.0, p + h / 4.0, (w / 2.0).round() - 2.0 * p, (h / 2.0).round() - 2.0 * p),
+        _ => (p, p, w - 2.0 * p, h - 2.0 * p),
     };
-    (inner - 2.0 * LABEL_PADDING).max(20.0)
+    Rect::new(x + ox, y + oy, x + ox + mw.max(0.0), y + oy + mh.max(0.0))
 }
 
-/// Wraps `t` to fit in `b` and centres it there.
+/// The widest a label's lines may be inside `b`.
+pub fn label_wrap(b: &Element) -> f64 {
+    label_area(b).width().max(20.0)
+}
+
+/// Wraps `t` to fit in `b` and places it there by its alignment (Excalidraw's
+/// `computeBoundTextPosition`): left, centre or right, and top, middle or bottom.
 pub fn fit_label(b: &Element, t: &mut Element) {
     let w = label_wrap(b);
-    if let Kind::Text { text, font_size, align, wrap } = &mut t.kind {
-        *align = TextAlign::Center;
+    let (mut h_align, mut v_align) = (TextAlign::Center, VerticalAlign::Middle);
+    if let Kind::Text { text, font_size, align, wrap, valign } = &mut t.kind {
         *wrap = Some(w);
-        let l = text::layout_wrapped(text, *font_size, TextAlign::Center, Some(w));
+        let l = text::layout_wrapped(text, *font_size, *align, Some(w));
         t.width = l.width;
         t.height = l.height;
+        (h_align, v_align) = (*align, *valign);
     }
-    let c = b.center();
-    t.x = c.x - t.width / 2.0;
-    t.y = c.y - t.height / 2.0;
+    let area = label_area(b);
+    t.x = match h_align {
+        TextAlign::Left => area.x0,
+        TextAlign::Center => area.x0 + (area.width() - t.width) / 2.0,
+        TextAlign::Right => area.x0 + area.width() - t.width,
+    };
+    t.y = match v_align {
+        VerticalAlign::Top => area.y0,
+        VerticalAlign::Middle => area.y0 + (area.height() - t.height) / 2.0,
+        VerticalAlign::Bottom => area.y0 + area.height() - t.height,
+    };
     t.angle = b.angle;
     t.frame_id = b.frame_id.clone();
 }
@@ -99,5 +120,42 @@ impl Editor {
             fit_label(&b, &mut t);
             self.doc.put(t);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oc_model::Style;
+
+    fn shape(kind: Kind, w: f64, h: f64) -> Element {
+        Element::new(kind, Rect::new(100.0, 200.0, 100.0 + w, 200.0 + h), Style::default(), "a0".into())
+    }
+
+    fn label(align: TextAlign, valign: VerticalAlign) -> Element {
+        let kind = Kind::Text { text: "Hi".into(), font_size: 20.0, align, wrap: None, valign };
+        Element::new(kind, Rect::new(0.0, 0.0, 10.0, 10.0), Style::default(), "a1".into())
+    }
+
+    #[test]
+    fn label_areas_are_excalidraws() {
+        // Rectangle: padded by 5. Ellipse: the inscribed rectangle. Diamond: the middle half.
+        assert_eq!(label_area(&shape(Kind::Rectangle, 200.0, 100.0)), Rect::new(105.0, 205.0, 295.0, 295.0));
+        assert_eq!(label_wrap(&shape(Kind::Ellipse, 200.0, 100.0)), (100.0 * 2f64.sqrt()).round() - 10.0);
+        assert_eq!(label_area(&shape(Kind::Diamond, 200.0, 100.0)), Rect::new(155.0, 230.0, 245.0, 270.0));
+    }
+
+    #[test]
+    fn labels_keep_their_alignment_in_the_box() {
+        let b = shape(Kind::Rectangle, 200.0, 100.0);
+        let mut t = label(TextAlign::Left, VerticalAlign::Top);
+        fit_label(&b, &mut t);
+        assert_eq!((t.x, t.y), (105.0, 205.0));
+        let mut t = label(TextAlign::Right, VerticalAlign::Bottom);
+        fit_label(&b, &mut t);
+        assert!((t.x + t.width - 295.0).abs() < 1e-9 && (t.y + t.height - 295.0).abs() < 1e-9);
+        let mut t = label(TextAlign::Center, VerticalAlign::Middle);
+        fit_label(&b, &mut t);
+        assert!((t.x + t.width / 2.0 - 200.0).abs() < 1e-9 && (t.y + t.height / 2.0 - 250.0).abs() < 1e-9);
     }
 }

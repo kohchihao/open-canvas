@@ -8,7 +8,7 @@ pub mod history;
 pub mod scene;
 pub mod zindex;
 
-pub use element::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign};
+pub use element::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign, VerticalAlign};
 pub use history::{Change, Document, Transaction};
 pub use kurbo;
 pub use scene::Scene;

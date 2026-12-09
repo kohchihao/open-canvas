@@ -8,8 +8,15 @@ use crate::element::{Element, Kind};
 use crate::geom;
 use crate::scene::Scene;
 
-/// Space between a bound end and the shape's outline.
-pub const GAP: f64 = 4.0;
+/// Space between a bound end and the shape's outline, before the shape's stroke
+/// (Excalidraw's `BASE_BINDING_GAP`).
+pub const GAP: f64 = 5.0;
+
+/// Space between a bound end and `target`'s outline: 5 past the edge of its stroke
+/// (Excalidraw's `getBindingGap`).
+pub fn gap_for(target: &Element) -> f64 {
+    GAP + target.style.stroke_width / 2.0
+}
 /// How far an elbow route runs straight out of a shape before it turns.
 pub const STUB: f64 = 24.0;
 
@@ -116,7 +123,9 @@ pub fn focus_point(target: &Element, focus: [f64; 2]) -> Point {
 /// `gap` before it. From inside the shape it is `toward` itself.
 pub fn edge_point(target: &Element, from: Point, toward: Point, gap: f64) -> Point {
     let poly = outline_world(target);
-    if inside_polygon(&poly, from) {
+    // Coming from inside the shape, or from a rounded corner of its box, there is no edge to stop at.
+    let inside_box = target.transform().inverse() * from;
+    if inside_polygon(&poly, from) || target.local_rect().contains(inside_box) {
         return toward;
     }
     let d = toward - from;

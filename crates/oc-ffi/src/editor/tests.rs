@@ -322,10 +322,10 @@ fn drawing_an_arrow_between_shapes_binds_both_ends() {
     assert_eq!(l.end_binding.as_ref().unwrap().element_id, b);
     assert_eq!(e.doc.scene.get(&a).unwrap().bound_elements, vec![id.clone()]);
     assert_eq!(e.doc.scene.get(&b).unwrap().bound_elements, vec![id.clone()]);
-    // The ends sit on the outlines, the gap away.
+    // The ends sit 5 pt past the edge of the outlines' 2 pt strokes, as in Excalidraw.
     let (s, t) = ends(&e, &id);
-    assert!((s.x - 104.0).abs() < 0.5 && (s.y - 50.0).abs() < 0.5, "{s:?}");
-    assert!((t.x - 296.0).abs() < 0.5 && (t.y - 50.0).abs() < 0.5, "{t:?}");
+    assert!((s.x - 106.0).abs() < 0.5 && (s.y - 50.0).abs() < 0.5, "{s:?}");
+    assert!((t.x - 294.0).abs() < 0.5 && (t.y - 50.0).abs() < 0.5, "{t:?}");
     assert!(e.bind_hover().is_none());
     // One undo step removes the arrow and its listing on the shapes.
     e.undo();
@@ -354,7 +354,7 @@ fn dragging_an_end_onto_a_shape_binds_and_away_unbinds() {
     assert_eq!(e.doc.scene.get(&id).unwrap().end_binding.as_ref().unwrap().element_id, b);
     assert_eq!(e.doc.scene.get(&b).unwrap().bound_elements, vec![id.clone()]);
     let (_, t) = ends(&e, &id);
-    assert!((t.x - 296.0).abs() < 1.0, "{t:?}");
+    assert!((t.x - 294.0).abs() < 1.0, "{t:?}");
     // And away again.
     e.pointer_down(t, false, 0.5, false);
     e.pointer_up(Point::new(200.0, 200.0), false, 0.5);
@@ -382,7 +382,7 @@ fn bound_arrows_follow_moves_nudges_resizes_and_rotations_in_one_step() {
     assert!(s.x > 100.0 && s.y > 50.0, "start aims at the moved shape {s:?}");
     e.undo();
     let (_, t) = ends(&e, &id);
-    assert!((t.y - 50.0).abs() < 0.5 && (t.x - 296.0).abs() < 0.5, "undo puts it back {t:?}");
+    assert!((t.y - 50.0).abs() < 0.5 && (t.x - 294.0).abs() < 0.5, "undo puts it back {t:?}");
     // Nudge.
     select(&mut e, &[&b]);
     e.nudge(0.0, 10.0);
@@ -479,8 +479,8 @@ fn elbow_arrows_route_at_right_angles_follow_and_keep_a_dragged_middle() {
     let pts = l.world_points();
     assert!(pts.len() >= 3 && orthogonal(&pts), "{pts:?}");
     // Leaves the first shape's right side and enters the second's left side.
-    assert!((pts[0].x - 104.0).abs() < 0.5, "{pts:?}");
-    assert!((pts[pts.len() - 1].x - 296.0).abs() < 0.5, "{pts:?}");
+    assert!((pts[0].x - 106.0).abs() < 0.5, "{pts:?}");
+    assert!((pts[pts.len() - 1].x - 294.0).abs() < 0.5, "{pts:?}");
     // The middle handle drags the vertical segment; the offset survives a move.
     let (_, mh) = e.handles().into_iter().find(|(h, _)| *h == Handle::Mid).expect("mid handle");
     e.pointer_down(mh, false, 0.5, false);
@@ -514,9 +514,9 @@ fn elbow_arrows_leave_through_the_edge_they_start_on() {
         let pts = e.doc.scene.get(&id).unwrap().world_points();
         assert!(orthogonal(&pts), "{pts:?}");
         let (first, last) = (pts[0], pts[pts.len() - 1]);
-        assert!((first.y - 104.0).abs() < 0.5 && (first.x - from.0).abs() < 0.5, "leaves the bottom: {pts:?}");
+        assert!((first.y - 106.0).abs() < 0.5 && (first.x - from.0).abs() < 0.5, "leaves the bottom: {pts:?}");
         assert!((pts[1].x - first.x).abs() < 1e-6 && pts[1].y > first.y, "first leg goes down: {pts:?}");
-        assert!((last.y - 296.0).abs() < 0.5 && (last.x - 400.0).abs() < 0.5, "enters the top: {pts:?}");
+        assert!((last.y - 294.0).abs() < 0.5 && (last.x - 400.0).abs() < 0.5, "enters the top: {pts:?}");
         let n = pts.len();
         assert!((pts[n - 2].x - last.x).abs() < 1e-6 && pts[n - 2].y < last.y, "last leg comes down: {pts:?}");
     }
@@ -524,7 +524,7 @@ fn elbow_arrows_leave_through_the_edge_they_start_on() {
     let id = arrow(&mut e, (100.0, 50.0), (700.0, 50.0));
     e.set_arrow_type(oc_model::ArrowType::Elbow);
     let pts = e.doc.scene.get(&id).unwrap().world_points();
-    assert!((pts[0].x - 204.0).abs() < 0.5, "{pts:?}");
+    assert!((pts[0].x - 206.0).abs() < 0.5, "{pts:?}");
 }
 
 #[test]
@@ -590,7 +590,8 @@ fn scenario_two_boxes_into_one_with_elbows_from_their_bottoms() {
     let left = rect(&mut e, 0.0, 0.0, 450.0, 300.0);
     let right = rect(&mut e, 900.0, 0.0, 450.0, 300.0);
     let common = rect(&mut e, 0.0, 400.0, 1350.0, 200.0);
-    let g = oc_model::connect::GAP;
+    // 5 past the edge of the boxes' 2 pt strokes.
+    let g = oc_model::connect::GAP + 1.0;
     let a1 = arrow(&mut e, (231.0, 306.0), (668.0, 394.0));
     e.set_arrow_type(oc_model::ArrowType::Elbow);
     let a2 = arrow(&mut e, (1119.0, 307.0), (681.0, 393.0));
@@ -1081,3 +1082,4 @@ fn elbow_routing_in_a_crowded_scene_is_fast() {
     eprintln!("re-routing 10 elbow arrows among 10k shapes: {per:.2} ms per move");
     assert!(per < if cfg!(debug_assertions) { 250.0 } else { 16.0 }, "{per:.2} ms per move");
 }
+

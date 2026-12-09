@@ -816,7 +816,7 @@ impl Editor {
             let c_new = to_world * Point::new(anchor.x + (c_local.x - anchor.x) * sx, anchor.y + (c_local.y - anchor.y) * sy);
             let (w, h) = (o.width * sx, o.height * sy);
             let mut e = o.clone();
-            if let Kind::Text { text, font_size, align, wrap } = &mut e.kind {
+            if let Kind::Text { text, font_size, align, wrap, .. } = &mut e.kind {
                 *font_size = (o.kind_font_size() * sy).max(4.0);
                 *wrap = wrap.map(|w| w * sy);
                 let t = text::layout_wrapped(text, *font_size, *align, *wrap);
@@ -1250,7 +1250,7 @@ impl Editor {
             let changed = ids(&sel);
             for mut e in sel {
                 let c = e.center();
-                if let Kind::Text { font_size, text, align, wrap } = &mut e.kind {
+                if let Kind::Text { font_size, text, align, wrap, .. } = &mut e.kind {
                     *font_size = size;
                     let t = text::layout_wrapped(text, size, *align, *wrap);
                     e.width = t.width;
@@ -1302,7 +1302,7 @@ impl Editor {
                 }
             }
             Some(e) => {
-                let Kind::Text { text, font_size, align, wrap } = &e.kind else { return None };
+                let Kind::Text { text, font_size, align, wrap, .. } = &e.kind else { return None };
                 self.style = Style { seed: self.style.seed, ..e.style.clone() };
                 TextEdit {
                     id: e.id.clone(),
@@ -1398,7 +1398,12 @@ impl Editor {
             return None;
         }
         let t = text::layout_wrapped(trimmed, edit.font_size, edit.align, edit.wrap);
-        let kind = Kind::Text { text: trimmed.to_string(), font_size: edit.font_size, align: edit.align, wrap: edit.wrap };
+        // A label keeps its place in its box (top, middle or bottom).
+        let valign = match existing.as_ref().map(|e| &e.kind) {
+            Some(Kind::Text { valign, .. }) => *valign,
+            _ => Default::default(),
+        };
+        let kind = Kind::Text { text: trimmed.to_string(), font_size: edit.font_size, align: edit.align, wrap: edit.wrap, valign };
         let (x, y) = if edit.centered {
             (edit.anchor.x - t.width / 2.0, edit.anchor.y - t.height / 2.0)
         } else {

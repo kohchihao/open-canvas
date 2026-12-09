@@ -267,7 +267,7 @@ impl Editor {
                         let size = f.size("font_size")?.unwrap_or(super::FONT_SIZES[0]);
                         let ts = Style { fill_style: FillStyle::None, seed: self.agent_seed(), ..style };
                         let mut te = Element::new(
-                            Kind::Text { text: t.to_string(), font_size: size, align: TextAlign::Center, wrap: None },
+                            Kind::Text { text: t.to_string(), font_size: size, align: TextAlign::Center, wrap: None, valign: Default::default() },
                             Rect::from_center_size(e.center(), (1.0, 1.0)),
                             ts,
                             String::new(),
@@ -287,7 +287,7 @@ impl Editor {
                     let size = f.size("font_size")?.unwrap_or(super::FONT_SIZES[1]);
                     let align = f.one_of("align", ALIGNS)?.unwrap_or(TextAlign::Left);
                     let (tw, th) = text_kind_size(t, size, align);
-                    let mut e = Element::new(Kind::Text { text: t.to_string(), font_size: size, align, wrap: None }, Rect::new(x, y, x + tw, y + th), style, String::new());
+                    let mut e = Element::new(Kind::Text { text: t.to_string(), font_size: size, align, wrap: None, valign: Default::default() }, Rect::new(x, y, x + tw, y + th), style, String::new());
                     e.angle = angle;
                     e.locked = f.bool("locked")?.unwrap_or(false);
                     shapes.push((r, e));
@@ -421,7 +421,7 @@ impl Editor {
                 if let Some(id) = id {
                     let t = self.doc.scene.get(id).cloned().expect("resolved");
                     let p = if is_end { pts[pts.len() - 1] } else { pts[0] };
-                    let binding = Binding { element_id: id.clone(), focus: connect::focus_of(&t, p), gap: connect::GAP };
+                    let binding = Binding { element_id: id.clone(), focus: connect::focus_of(&t, p), gap: connect::gap_for(&t) };
                     self.set_end(&mut e, is_end, Some(binding));
                 }
             }
@@ -519,7 +519,7 @@ impl Editor {
                 }
             }
             match &mut e.kind {
-                Kind::Text { text: t, font_size, align, wrap } => {
+                Kind::Text { text: t, font_size, align, wrap, .. } => {
                     if f.has("label") {
                         return Err(f.err("label", "a text has `text`; `label` is for boxes"));
                     }
@@ -646,7 +646,7 @@ impl Editor {
                 (None, Some(w)) => {
                     let Some(mut b) = self.doc.scene.get(&bid).cloned() else { continue };
                     let ts = Style { fill_style: FillStyle::None, seed: self.agent_seed(), ..b.style.clone() };
-                    let kind = Kind::Text { text: w, font_size: size.unwrap_or(super::FONT_SIZES[0]), align: TextAlign::Center, wrap: None };
+                    let kind = Kind::Text { text: w, font_size: size.unwrap_or(super::FONT_SIZES[0]), align: TextAlign::Center, wrap: None, valign: Default::default() };
                     let mut t = Element::new(kind, Rect::from_center_size(b.center(), (1.0, 1.0)), ts, self.doc.scene.next_z());
                     let g = oc_model::element::new_id();
                     b.group_ids.insert(0, g);
@@ -686,7 +686,7 @@ impl Editor {
                     let target = self.doc.scene.get(&tid)?;
                     let p = if is_end { pts[pts.len() - 1] } else { pts[0] };
                     let p = if target.transform().transform_rect_bbox(target.local_rect()).contains(p) { p } else { target.center() };
-                    Some(Binding { element_id: tid.clone(), focus: connect::focus_of(target, p), gap: connect::GAP })
+                    Some(Binding { element_id: tid.clone(), focus: connect::focus_of(target, p), gap: connect::gap_for(target) })
                 });
                 self.set_end(&mut line, is_end, binding);
             }

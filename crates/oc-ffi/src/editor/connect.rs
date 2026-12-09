@@ -104,7 +104,7 @@ impl Editor {
     pub(super) fn bind_end_at(&mut self, line: &mut Element, end: bool, world: Point, target: Option<String>) {
         let binding = target.and_then(|id| {
             let t = self.doc.scene.get(&id)?;
-            Some(Binding { element_id: id, focus: connect::focus_of(t, world), gap: connect::GAP })
+            Some(Binding { element_id: id, focus: connect::focus_of(t, world), gap: connect::gap_for(t) })
         });
         self.set_end(line, end, binding);
     }
