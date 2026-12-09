@@ -63,3 +63,6 @@ Swift tools 6.2 (Swift 6 language mode everywhere, app target uses `.defaultIsol
 - Closing the window doesn't quit (menu bar item); the self-test quits with `NSApp.terminate`.
 - `docs/snapshots/` and `docs/stories/` are local testing docs: git ignores them, so never commit
   them (Marcus, 9 Dec). Pictures the README shows go in `docs/images/`.
+- Every change goes through a pull request (Marcus, 9 Dec): work on a branch, never push to `main`.
+  The PR body shows the current and the fixed behaviour as before/after screenshots; those
+  pictures are hosted outside the code branches, never committed with the change.
