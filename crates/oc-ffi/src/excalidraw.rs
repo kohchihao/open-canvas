@@ -923,6 +923,35 @@ mod tests {
         assert!(matches!(&get("NfuJS2P-8065ocokxT5Xq").kind, Kind::Text { text, .. } if text == "MyMezaDex"));
         assert!(matches!(get("7vUIdvQnK8uL-HtMZSpO2").kind, Kind::Line { .. }));
     }
+
+    /// A second ⌘C from excalidraw.com (Marcus, 9 Dec): two tall boxes whose elbow arrows (bindings
+    /// with `mode: "orbit"`) merge into a wide box with a divider line. Its wide sketchy box drew a
+    /// sweep on the GPU (see `painter::split_long_curves`).
+    #[test]
+    fn real_clipboard_with_merging_elbows() {
+        let i = import(include_bytes!("../tests/fixtures/clipboard-elbows.json")).unwrap();
+        assert_eq!(i.elements.len(), 6);
+        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        let get = |id: &str| i.elements.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} missing"));
+        let bottom = get("-ZKf3Ks54pTZEOjjCB8cL").world_bounds();
+        let mut ends = Vec::new();
+        for (arrow, from) in [("wZFmwHuK7SDQItildCSC2", "pab7gZCvh3hTfVwkPnBrx"), ("v5LW73qV1u06TlRnBcqI_", "Fb35OdFCPnpq-kYoz2QO0")] {
+            let a = get(arrow);
+            assert_eq!(a.style.arrow_type, oc_model::ArrowType::Elbow);
+            assert_eq!(a.start_binding.as_ref().map(|b| b.element_id.as_str()), Some(from));
+            assert_eq!(a.end_binding.as_ref().map(|b| b.element_id.as_str()), Some("-ZKf3Ks54pTZEOjjCB8cL"));
+            let pts = a.world_points();
+            let (s, e) = (pts[0], *pts.last().unwrap());
+            // Down from the middle of its box's bottom, into the middle of the wide box's top.
+            let top = get(from).world_bounds();
+            assert!((s.x - top.center().x).abs() < 1.0 && (s.y - top.y1).abs() < 8.0, "{s:?} from {top:?}");
+            assert!((e.x - bottom.center().x).abs() < 1.0 && (e.y - bottom.y0).abs() < 8.0, "{e:?} into {bottom:?}");
+            ends.push(e);
+        }
+        assert!(ends[0].distance(ends[1]) < 1.0, "the arrows merge: {ends:?}");
+        let line = get("4rqL4aQn-cxYsxQ2r1LSF").world_bounds();
+        assert!(line.x0 >= bottom.x0 && line.x1 <= bottom.x1 && line.y0 > bottom.y0 && line.y1 < bottom.y1, "{line:?} in {bottom:?}");
+    }
 }
 
 #[cfg(test)]
