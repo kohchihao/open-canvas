@@ -16,11 +16,45 @@ pub enum Piece {
     Area(BezPath),
 }
 
-/// Options for one shape. Hachure lines lean at -41° like Excalidraw's.
-pub fn options(seed: u64, stroke_width: f64, fill: FillStyle) -> Options {
+/// What Excalidraw's `generateRoughOptions` reads from an element.
+#[derive(Clone, Copy, Debug)]
+pub struct Spec {
+    pub seed: u64,
+    pub stroke_width: f64,
+    /// The element's own roughness (1 artist, 2 cartoonist).
+    pub roughness: f64,
+    /// The roughness drawn with, after `adjust_roughness`.
+    pub drawn_roughness: f64,
+    pub solid_stroke: bool,
+    pub fill: FillStyle,
+}
+
+/// Excalidraw's `adjustRoughness`: small shapes wobble less, unless both sides are fairly big,
+/// a rounded box is at least 15 on its short side, or a line is at least 50 long.
+pub fn adjust_roughness(roughness: f64, w: f64, h: f64, rounded_box: bool, linear: bool) -> f64 {
+    let (max, min) = (w.abs().max(h.abs()), w.abs().min(h.abs()));
+    if (min >= 20.0 && max >= 50.0) || (min >= 15.0 && rounded_box) || (linear && max >= 50.0) {
+        return roughness;
+    }
+    (roughness / if max < 10.0 { 3.0 } else { 2.0 }).min(2.5)
+}
+
+/// Rough.js options as Excalidraw sets them for one shape. `continuous` paths (rounded boxes and
+/// diamonds, elbow arrows) keep their vertices in place.
+pub fn options(spec: &Spec, continuous: bool) -> Options {
+    let sw = spec.stroke_width;
     let mut b = OptionsBuilder::default();
-    b.seed(seed).stroke_width(stroke_width as f32).roughness(1.0).bowing(1.0);
-    let style = match fill {
+    b.seed(spec.seed)
+        // Dashed and dotted outlines are one stroke, half a point heavier, so dashes don't double.
+        .stroke_width((if spec.solid_stroke { sw } else { sw + 0.5 }) as f32)
+        .disable_multi_stroke(!spec.solid_stroke)
+        .fill_weight((sw / 2.0) as f32)
+        .hachure_gap((sw * 4.0) as f32)
+        .hachure_angle(-41.0)
+        .roughness(spec.drawn_roughness as f32)
+        .bowing(1.0)
+        .preserve_vertices(continuous || spec.roughness < 2.0);
+    let style = match spec.fill {
         FillStyle::None => None,
         FillStyle::Hachure => Some(roughr::core::FillStyle::Hachure),
         FillStyle::CrossHatch => Some(roughr::core::FillStyle::CrossHatch),
@@ -28,13 +62,15 @@ pub fn options(seed: u64, stroke_width: f64, fill: FillStyle) -> Options {
     };
     if let Some(style) = style {
         // roughr only checks that a fill colour is set; the real colour is applied when drawing.
-        b.fill(Srgba::new(0.0, 0.0, 0.0, 1.0))
-            .fill_style(style)
-            .fill_weight((stroke_width / 2.0) as f32)
-            .hachure_gap((stroke_width * 4.0).max(6.0) as f32)
-            .hachure_angle(-41.0);
+        b.fill(Srgba::new(0.0, 0.0, 0.0, 1.0)).fill_style(style);
     }
     b.build().expect("rough options")
+}
+
+/// The same options with a different roughness (arrowheads: at most 1) or curve fitting.
+pub fn with_roughness(mut o: Options, roughness: f64) -> Options {
+    o.roughness = Some(roughness as f32);
+    o
 }
 
 fn pts(points: &[Point]) -> Vec<Point2D<f64>> {
@@ -45,8 +81,18 @@ pub fn rectangle(w: f64, h: f64, o: Options) -> Vec<Piece> {
     pieces(Generator::default().rectangle::<f64>(0.0, 0.0, w, h, &Some(o)))
 }
 
-pub fn ellipse(w: f64, h: f64, o: Options) -> Vec<Piece> {
+pub fn ellipse(w: f64, h: f64, mut o: Options) -> Vec<Piece> {
+    o.curve_fitting = Some(1.0);
     pieces(Generator::default().ellipse::<f64>(w / 2.0, h / 2.0, w, h, &Some(o)))
+}
+
+pub fn line(a: Point, b: Point, o: Options) -> Vec<Piece> {
+    pieces(Generator::default().line::<f64>(a.x, a.y, b.x, b.y, &Some(o)))
+}
+
+/// A smooth curve through the points (Rough.js `curve`), Excalidraw's round lines and arrows.
+pub fn curve(points: &[Point], o: Options) -> Vec<Piece> {
+    pieces(Generator::default().curve::<f64>(&pts(points), &Some(o)))
 }
 
 pub fn polygon(points: &[Point], o: Options) -> Vec<Piece> {
@@ -57,7 +103,7 @@ pub fn polyline(points: &[Point], o: Options) -> Vec<Piece> {
     pieces(Generator::default().linear_path::<f64>(&pts(points), false, &Some(o)))
 }
 
-/// Any closed outline (round rectangles and diamonds), through roughr's SVG path support.
+/// Any outline (round rectangles and diamonds, elbow arrows), through roughr's SVG path support.
 pub fn path(outline: &BezPath, o: Options) -> Vec<Piece> {
     pieces(Generator::default().path::<f64>(outline.to_svg(), &Some(o)))
 }
@@ -87,4 +133,19 @@ fn to_bez(set: &OpSet<f64>) -> BezPath {
         }
     }
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adjust_roughness;
+
+    #[test]
+    fn small_shapes_wobble_less() {
+        assert_eq!(adjust_roughness(1.0, 100.0, 80.0, false, false), 1.0);
+        assert_eq!(adjust_roughness(2.0, 40.0, 30.0, false, false), 1.0);
+        assert_eq!(adjust_roughness(2.0, 8.0, 6.0, false, false), 2.0 / 3.0);
+        assert_eq!(adjust_roughness(2.0, 40.0, 16.0, true, false), 2.0);
+        assert_eq!(adjust_roughness(2.0, 60.0, 0.0, false, true), 2.0);
+        assert_eq!(adjust_roughness(8.0, 30.0, 30.0, false, false), 2.5);
+    }
 }

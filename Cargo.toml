@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oc-model", "crates/oc-store", "crates/oc-render", "crates/oc-ffi", "crates/oc-agent"]
+members = ["crates/roughr", "crates/oc-model", "crates/oc-store", "crates/oc-render", "crates/oc-ffi", "crates/oc-agent"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,7 +11,7 @@ publish = false
 [workspace.dependencies]
 vello = "0.12"
 vello_cpu = "0.4"
-roughr = "0.14"
+roughr = { path = "crates/roughr" }
 uniffi = "0.33"
 log = "0.4"
 kurbo = { version = "0.13", features = ["serde"] }

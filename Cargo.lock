@@ -2026,8 +2026,6 @@ dependencies = [
 [[package]]
 name = "roughr"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bce406fca47ca5ff163fef713b708a56b691ecb7f930635f6c4260c005f83f03"
 dependencies = [
  "derive_builder",
  "euclid",
@@ -2035,6 +2033,7 @@ dependencies = [
  "palette",
  "points_on_curve",
  "rand",
+ "serde_json",
  "svg_path_ops",
  "svgtypes",
 ]

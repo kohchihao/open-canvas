@@ -92,6 +92,10 @@ pub struct Style {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start_head: bool,
     pub seed: u64,
+    /// How hand-drawn a Sketchy shape is, as Excalidraw's `roughness`: 1 (artist) when unset, 2
+    /// (cartoonist) from Excalidraw files. Clean shapes ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roughness: Option<f64>,
 }
 
 pub const INK: &str = "#1f1f21";
@@ -111,11 +115,20 @@ impl Default for Style {
             arrow_type: ArrowType::Straight,
             start_head: false,
             seed: 1,
+            roughness: None,
         }
     }
 }
 
 impl Style {
+    /// Excalidraw's roughness for this style: 0 for Clean, else 1 unless set.
+    pub fn roughness(&self) -> f64 {
+        match self.look {
+            Look::Clean => 0.0,
+            Look::Sketchy => self.roughness.unwrap_or(1.0).clamp(0.0, 10.0),
+        }
+    }
+
     pub fn has_fill(&self) -> bool {
         self.fill_style != FillStyle::None
     }
