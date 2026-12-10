@@ -2,7 +2,7 @@
 
 use kurbo::{BezPath, Ellipse, Line, ParamCurveNearest, PathSeg, Point, Rect, RoundedRect, Shape, Vec2};
 
-use crate::element::{Corners, Element, Kind};
+use crate::element::{Arrowhead, Corners, Element, Kind};
 
 /// Excalidraw's rounded rectangles (`roundness` type 3, "adaptive"): a 32 pt radius, or a
 /// quarter of the short side when that is 128 or less (`getCornerRadius`).
@@ -156,10 +156,44 @@ const ARROWHEAD_ANGLE: f64 = 20.0;
 /// Shrunk heads open up to 30° by the time they are 10 long.
 const ARROWHEAD_WIDEST_ANGLE: f64 = 30.0;
 const ARROWHEAD_WIDEST_SIZE: f64 = 10.0;
+/// Cardinality marks (Excalidraw's `CARDINALITY_*` constants).
+const ONE_OR_MANY_BAR_OFFSET: f64 = -0.25;
+const INNER_BAR_OFFSET: f64 = -0.5;
+const ZERO_CIRCLE_OFFSET: f64 = 1.5;
+const ZERO_CIRCLE_SCALE: f64 = 0.8;
 
-fn arrowhead_angle(size: f64) -> f64 {
-    let shrink = ((ARROWHEAD_SIZE - size) / (ARROWHEAD_SIZE - ARROWHEAD_WIDEST_SIZE)).clamp(0.0, 1.0);
-    ARROWHEAD_ANGLE + (ARROWHEAD_WIDEST_ANGLE - ARROWHEAD_ANGLE) * shrink
+/// Full length of a head (`getArrowheadSize`).
+fn head_size(h: Arrowhead) -> f64 {
+    match h {
+        Arrowhead::Arrow => ARROWHEAD_SIZE,
+        Arrowhead::Diamond | Arrowhead::DiamondOutline => 12.0,
+        Arrowhead::CardinalityOne | Arrowhead::CardinalityExactlyOne | Arrowhead::CardinalityZeroOrOne => 20.0,
+        _ => 15.0,
+    }
+}
+
+/// Angle of a head's sides, in degrees, at a size (`getArrowheadAngle`).
+fn head_angle(h: Arrowhead, size: f64) -> f64 {
+    match h {
+        Arrowhead::Bar => 90.0,
+        Arrowhead::Arrow => {
+            let shrink = ((ARROWHEAD_SIZE - size) / (ARROWHEAD_SIZE - ARROWHEAD_WIDEST_SIZE)).clamp(0.0, 1.0);
+            ARROWHEAD_ANGLE + (ARROWHEAD_WIDEST_ANGLE - ARROWHEAD_ANGLE) * shrink
+        }
+        _ => 25.0,
+    }
+}
+
+fn is_cardinality(h: Arrowhead) -> bool {
+    matches!(
+        h,
+        Arrowhead::CardinalityOne
+            | Arrowhead::CardinalityMany
+            | Arrowhead::CardinalityOneOrMany
+            | Arrowhead::CardinalityExactlyOne
+            | Arrowhead::CardinalityZeroOrOne
+            | Arrowhead::CardinalityZeroOrMany
+    )
 }
 
 /// How an arrow is drawn, for its heads.
@@ -167,16 +201,20 @@ fn arrowhead_angle(size: f64) -> f64 {
 pub struct HeadContext {
     pub stroke_width: f64,
     pub elbow: bool,
-    /// A round (curved) arrow: its head never grows past the last segment.
+    /// A round (curved) arrow: most heads never grow past the last segment.
     pub curved: bool,
 }
 
-/// Excalidraw's `getArrowheadSizeBeyondLastSegment` for an "arrow" head: how big the head may
-/// grow when the last segment is too short for it.
-fn size_beyond_last_segment(tip: Point, corner: Point, prev: Point, cx: HeadContext) -> f64 {
+/// The last segment's length, the one before it, and the turn between them (`getArrowheadCorner`).
+fn head_corner(points: &[Point], cx: HeadContext) -> Option<(f64, f64, f64)> {
+    let n = points.len();
+    if n < 3 {
+        return None;
+    }
+    let (tip, corner, prev) = (points[n - 1], points[n - 2], points[n - 3]);
     let (mut length, mut prev_length) = (tip.distance(corner), corner.distance(prev));
-    if length == 0.0 || prev_length == 0.0 || cx.curved {
-        return 0.0;
+    if length == 0.0 || prev_length == 0.0 {
+        return None;
     }
     if cx.elbow {
         let rounding = ELBOW_CORNER_RADIUS.min(length / 2.0).min(prev_length / 2.0) / 2.0;
@@ -184,20 +222,71 @@ fn size_beyond_last_segment(tip: Point, corner: Point, prev: Point, cx: HeadCont
         prev_length -= rounding;
     }
     let turn = ((tip - corner).dot(corner - prev) / (length * prev_length)).clamp(-1.0, 1.0).acos();
-    let max = (length + prev_length) / 2.0;
-    let clear = |side: f64| {
-        let a = side.to_radians();
-        if turn <= a { f64::INFINITY } else { (length * turn.sin() - cx.stroke_width) / (turn - a).sin() }
-    };
-    let legible = ARROWHEAD_SIZE / 2.0;
-    legible.min(max).min(clear(arrowhead_angle(legible))).min(clear(arrowhead_angle(0.0)))
+    Some((length, prev_length, turn))
 }
 
-/// An "arrow" head at one end of an arrow, as Excalidraw places it (`getArrowheadPoints`):
-/// `[tip, side, side]`. `points` run towards this end (reverse them for the start), `tip` is
-/// where the drawn line ends and `toward` a point on its last stretch that gives the direction
-/// (Excalidraw: 0.3 of the way back along the last drawn curve).
-pub fn arrowhead_points(points: &[Point], tip: Point, toward: Point, cx: HeadContext) -> Option<[Point; 3]> {
+/// How big a cardinality mark may be next to a short last segment, as a fraction of full size.
+fn cardinality_scale(mark: Arrowhead, (length, _, turn): (f64, f64, f64), stroke_width: f64) -> f64 {
+    let bar = |offset: f64| {
+        let a = head_angle(Arrowhead::CardinalityOne, 0.0).to_radians();
+        length / (head_size(Arrowhead::CardinalityOne) * (offset + a.cos() + a.sin() * (turn / 2.0).tan()))
+    };
+    let crows_foot = || length / head_size(Arrowhead::CardinalityMany);
+    let circle = || {
+        (length - (stroke_width - 2.0) * ZERO_CIRCLE_SCALE / 2.0 - stroke_width)
+            / (head_size(Arrowhead::CircleOutline) * (ZERO_CIRCLE_OFFSET + ZERO_CIRCLE_SCALE / 2.0))
+    };
+    let s = match mark {
+        Arrowhead::CardinalityOne => bar(0.0),
+        Arrowhead::CardinalityMany => crows_foot(),
+        Arrowhead::CardinalityOneOrMany => crows_foot().min(bar(ONE_OR_MANY_BAR_OFFSET)),
+        Arrowhead::CardinalityExactlyOne => bar(INNER_BAR_OFFSET).min(bar(0.0)),
+        Arrowhead::CardinalityZeroOrOne => circle().min(bar(INNER_BAR_OFFSET)),
+        Arrowhead::CardinalityZeroOrMany => crows_foot().min(circle()),
+        _ => 1.0,
+    };
+    s.min(1.0)
+}
+
+/// Excalidraw's `getArrowheadSizeBeyondLastSegment`: how big part `h` of mark `mark` may grow
+/// when the last segment is too short for it.
+fn size_beyond_last_segment(points: &[Point], h: Arrowhead, mark: Arrowhead, cx: HeadContext) -> f64 {
+    let Some(corner) = head_corner(points, cx) else { return 0.0 };
+    let (length, prev_length, turn) = corner;
+    let max = (length + prev_length) / 2.0;
+    if is_cardinality(mark) {
+        return if cx.curved { 0.0 } else { head_size(h) * cardinality_scale(mark, corner, cx.stroke_width) };
+    }
+    if matches!(h, Arrowhead::Circle | Arrowhead::CircleOutline) {
+        return max;
+    }
+    if cx.curved {
+        return 0.0;
+    }
+    let clear = |side: f64, clearance: f64| {
+        let a = side.to_radians();
+        if turn <= a { f64::INFINITY } else { (length * turn.sin() - clearance) / (turn - a).sin() }
+    };
+    match h {
+        Arrowhead::Bar => max.min(length / (turn / 2.0).tan()),
+        Arrowhead::Diamond | Arrowhead::DiamondOutline => length / 2.0,
+        Arrowhead::Triangle | Arrowhead::TriangleOutline => max.min(clear(head_angle(h, 0.0), 0.0)),
+        Arrowhead::Arrow => {
+            let legible = ARROWHEAD_SIZE / 2.0;
+            let sw = cx.stroke_width;
+            legible.min(max).min(clear(head_angle(h, legible), sw)).min(clear(head_angle(h, 0.0), sw))
+        }
+        _ => 0.0,
+    }
+}
+
+/// Excalidraw's `getArrowheadPoints` for part `h` of mark `mark` at one end of an arrow, moved
+/// back from the tip by `offset` head lengths. `points` run towards this end (reverse them for
+/// the start), `tip` is where the drawn line ends and `toward` a point on its last stretch that
+/// gives the direction (Excalidraw: 0.3 of the way back along the last drawn curve).
+/// Returns the points and the head's length: `[tip, side, side]` for most heads, `[tip, side,
+/// back, side]` for diamonds, `[base, side, side]` for a crow's foot, `[centre]` for circles.
+fn head_points(points: &[Point], tip: Point, toward: Point, cx: HeadContext, h: Arrowhead, mark: Arrowhead, offset: f64) -> Option<(Vec<Point>, f64)> {
     let n = points.len();
     if n < 2 {
         return None;
@@ -208,44 +297,90 @@ pub fn arrowhead_points(points: &[Point], tip: Point, toward: Point, cx: HeadCon
         return None;
     }
     let dir = d / dist;
+    let full = head_size(h);
     let length = points[n - 1].distance(points[n - 2]);
-    let mut size = ARROWHEAD_SIZE.min(length * 0.5);
-    if size < ARROWHEAD_SIZE && n >= 3 {
-        size = ARROWHEAD_SIZE.min(size.max(size_beyond_last_segment(points[n - 1], points[n - 2], points[n - 3], cx)));
+    let share = if matches!(h, Arrowhead::Diamond | Arrowhead::DiamondOutline) { 0.25 } else { 0.5 };
+    let mut size = full.min(length * share);
+    if size < full {
+        size = full.min(size.max(size_beyond_last_segment(points, h, mark, cx)));
     }
-    let base = tip - dir * size;
-    let a = arrowhead_angle(size).to_radians();
-    let rot = |p: Point, t: f64| {
-        let v = p - tip;
-        tip + Vec2::new(v.x * t.cos() - v.y * t.sin(), v.x * t.sin() + v.y * t.cos())
+    let t = tip - dir * size * offset;
+    let base = t - dir * size;
+    if matches!(h, Arrowhead::Circle | Arrowhead::CircleOutline) {
+        return Some((vec![t], size));
+    }
+    let a = head_angle(h, size).to_radians();
+    let rot = |p: Point, c: Point, t: f64| {
+        let v = p - c;
+        c + Vec2::new(v.x * t.cos() - v.y * t.sin(), v.x * t.sin() + v.y * t.cos())
     };
-    Some([tip, rot(base, -a), rot(base, a)])
+    if matches!(h, Arrowhead::CardinalityMany | Arrowhead::CardinalityOneOrMany) {
+        return Some((vec![base, rot(t, base, -a), rot(t, base, a)], size));
+    }
+    let (l, r) = (rot(base, t, -a), rot(base, t, a));
+    if matches!(h, Arrowhead::Diamond | Arrowhead::DiamondOutline) {
+        let back = points[n - 2] - t;
+        let back = t + back / back.hypot().max(1e-9) * size * 2.0;
+        return Some((vec![t, l, back, r], size));
+    }
+    Some((vec![t, l, r], size))
 }
 
-/// The two sides of an arrowhead at the end of a straight-segment arrow (local frame).
-pub fn arrowhead(points: &[Point], stroke_width: f64) -> Option<BezPath> {
-    let n = points.len();
-    if n < 2 {
-        return None;
-    }
-    let tip = points[n - 1];
-    let toward = points[n - 2].lerp(tip, 0.7);
-    let [tip, l, r] = arrowhead_points(points, tip, toward, HeadContext { stroke_width, ..Default::default() })?;
-    let mut p = BezPath::new();
-    p.move_to(l);
-    p.line_to(tip);
-    p.line_to(r);
-    Some(p)
+/// One drawn piece of an arrowhead.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HeadPart {
+    /// Straight strokes.
+    Lines(Vec<[Point; 2]>),
+    /// A closed polygon, stroked and filled: with the stroke colour, or the canvas when `hollow`.
+    Polygon { points: Vec<Point>, hollow: bool },
+    /// A circle, stroked and filled like a polygon.
+    Circle { center: Point, diameter: f64, hollow: bool },
 }
 
-/// An arrow's heads: always one at the end, and one at the start when `start_head` is set.
-pub fn arrowheads(points: &[Point], stroke_width: f64, start_head: bool) -> Vec<BezPath> {
-    let mut heads: Vec<BezPath> = arrowhead(points, stroke_width).into_iter().collect();
-    if start_head {
-        let rev: Vec<Point> = points.iter().rev().copied().collect();
-        heads.extend(arrowhead(&rev, stroke_width));
-    }
-    heads
+/// The pieces of head `head` at one end of an arrow, as Excalidraw draws them
+/// (`getArrowheadShapes`). Arguments as for [`head_points`].
+pub fn head_parts(points: &[Point], tip: Point, toward: Point, cx: HeadContext, head: Arrowhead) -> Vec<HeadPart> {
+    use Arrowhead as A;
+    let mark = head.drawn();
+    let at = |h: A, offset: f64| head_points(points, tip, toward, cx, h, mark, offset);
+    let to_tip = |h: A| at(h, 0.0).map(|(p, _)| HeadPart::Lines(vec![[p[1], p[0]], [p[2], p[0]]]));
+    let bar = |offset: f64| at(A::CardinalityOne, offset).map(|(p, _)| HeadPart::Lines(vec![[p[1], p[2]]]));
+    let circle = |h: A, offset: f64, scale: f64, hollow: bool| {
+        at(h, offset).map(|(p, size)| HeadPart::Circle { center: p[0], diameter: (size + cx.stroke_width - 2.0) * scale, hollow })
+    };
+    let polygon = |h: A, hollow: bool| at(h, 0.0).map(|(points, _)| HeadPart::Polygon { points, hollow });
+    let parts = match mark {
+        A::Circle | A::CircleOutline => vec![circle(mark, 0.0, 1.0, mark == A::CircleOutline)],
+        A::Triangle | A::TriangleOutline => vec![polygon(mark, mark == A::TriangleOutline)],
+        A::Diamond | A::DiamondOutline => vec![polygon(mark, mark == A::DiamondOutline)],
+        A::CardinalityOne => vec![bar(0.0)],
+        A::CardinalityMany => vec![to_tip(A::CardinalityMany)],
+        A::CardinalityOneOrMany => vec![to_tip(A::CardinalityMany), bar(ONE_OR_MANY_BAR_OFFSET)],
+        A::CardinalityExactlyOne => vec![bar(INNER_BAR_OFFSET), bar(0.0)],
+        A::CardinalityZeroOrOne => {
+            vec![circle(A::CircleOutline, ZERO_CIRCLE_OFFSET, ZERO_CIRCLE_SCALE, true), bar(INNER_BAR_OFFSET)]
+        }
+        A::CardinalityZeroOrMany => {
+            vec![to_tip(A::CardinalityMany), circle(A::CircleOutline, ZERO_CIRCLE_OFFSET, ZERO_CIRCLE_SCALE, true)]
+        }
+        _ => vec![to_tip(mark)],
+    };
+    parts.into_iter().flatten().collect()
+}
+
+/// An arrow's heads on a straight-segment path (local frame), each as its pieces: the end head
+/// first, then the start head.
+pub fn arrowheads(points: &[Point], stroke_width: f64, start: Option<Arrowhead>, end: Option<Arrowhead>) -> Vec<Vec<HeadPart>> {
+    let cx = HeadContext { stroke_width, ..Default::default() };
+    let one = |pts: &[Point], h: Arrowhead| {
+        let n = pts.len();
+        if n < 2 {
+            return Vec::new();
+        }
+        head_parts(pts, pts[n - 1], pts[n - 2].lerp(pts[n - 1], 0.7), cx, h)
+    };
+    let rev: Vec<Point> = points.iter().rev().copied().collect();
+    end.map(|h| one(points, h)).into_iter().chain(start.map(|h| one(&rev, h))).collect()
 }
 
 fn distance_to_path(path: &BezPath, p: Point) -> f64 {
@@ -347,8 +482,12 @@ mod tests {
 
     #[test]
     fn arrowheads_are_25_long_at_20_degrees_and_open_when_shrunk() {
+        let lines = |pts: &[Point], toward: Point| match &head_parts(pts, pts[1], toward, HeadContext::default(), Arrowhead::Arrow)[..] {
+            [HeadPart::Lines(l)] => (l[0][1], l[0][0], l[1][0]),
+            p => panic!("{p:?}"),
+        };
         let pts = [Point::new(0.0, 0.0), Point::new(200.0, 0.0)];
-        let [tip, a, b] = arrowhead_points(&pts, pts[1], Point::new(140.0, 0.0), HeadContext::default()).unwrap();
+        let (tip, a, b) = lines(&pts, Point::new(140.0, 0.0));
         assert_eq!(tip, pts[1]);
         for s in [a, b] {
             assert!((tip.distance(s) - 25.0).abs() < 1e-9);
@@ -356,7 +495,7 @@ mod tests {
         }
         // A 20 long arrow gets a 10 long head, opened to 30°.
         let pts = [Point::new(0.0, 0.0), Point::new(20.0, 0.0)];
-        let [tip, a, _] = arrowhead_points(&pts, pts[1], Point::new(14.0, 0.0), HeadContext::default()).unwrap();
+        let (tip, a, _) = lines(&pts, Point::new(14.0, 0.0));
         assert!((tip.distance(a) - 10.0).abs() < 1e-9);
         assert!(((tip.y - a.y).abs().atan2(tip.x - a.x).to_degrees() - 30.0).abs() < 1e-9);
     }

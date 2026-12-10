@@ -665,7 +665,7 @@ impl CanvasSession {
             has_arrow_type,
             arrow_type: style.arrow_type.into(),
             has_arrowheads,
-            arrowheads: if start_head { Arrowheads::Both } else { Arrowheads::End },
+            arrowheads: if start_head.is_some() { Arrowheads::Both } else { Arrowheads::End },
             has_text,
             has_fill,
             stroke: style.stroke.clone(),

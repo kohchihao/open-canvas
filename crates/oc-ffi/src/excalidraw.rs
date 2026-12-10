@@ -8,7 +8,7 @@ use oc_model::connect;
 use oc_model::element::{new_id, now_ms};
 use oc_model::exchange::{base64_decode, base64_encode};
 use oc_model::kurbo::{Point, Rect};
-use oc_model::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign, VerticalAlign, geom, zindex};
+use oc_model::{ArrowType, Arrowhead, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign, VerticalAlign, geom, zindex};
 use oc_render::text;
 use serde_json::{Value, json};
 
@@ -196,6 +196,14 @@ fn convert(root: &Value) -> Imported {
                 _ => FillStyle::Hachure,
             }
         };
+        // An arrow's head at one end, by Excalidraw's name; names we don't know draw as arrows.
+        let mut head = |k: &str| -> Option<Arrowhead> {
+            let name = s(v, k).filter(|_| ty == "arrow")?;
+            Some(Arrowhead::from_name(name).unwrap_or_else(|| {
+                skip("unknown arrowhead shapes (drawn as arrows)");
+                Arrowhead::Arrow
+            }))
+        };
         let style = Style {
             stroke: color(s(v, "strokeColor"), oc_model::element::INK),
             fill: if fill_style == FillStyle::None { oc_model::element::TINT.into() } else { color(bg, oc_model::element::TINT) },
@@ -210,10 +218,8 @@ fn convert(root: &Value) -> Imported {
             look: if roughness > 0.0 { Look::Sketchy } else { Look::Clean },
             corners: if v.get("roundness").is_some_and(|r| !r.is_null()) { Corners::Round } else { Corners::Sharp },
             arrow_type: ArrowType::Straight,
-            // Heads at both ends; an arrow with only a start head is flipped below.
-            start_head: ty == "arrow"
-                && v.get("startArrowhead").is_some_and(|h| !h.is_null())
-                && v.get("endArrowhead").is_some_and(|h| !h.is_null()),
+            start_head: head("startArrowhead"),
+            end_head: head("endArrowhead"),
             seed: v.get("seed").and_then(Value::as_u64).unwrap_or(1).max(1),
             // Artist (1) is our Sketchy default; keep any other strength, such as cartoonist (2).
             roughness: (roughness > 0.0 && roughness != 1.0).then_some(roughness.min(10.0)),
@@ -233,16 +239,10 @@ fn convert(root: &Value) -> Imported {
                 Kind::Line { points: points(v) }
             }
             "arrow" => {
-                let start = v.get("startArrowhead").is_some_and(|h| !h.is_null());
-                let end = v.get("endArrowhead").is_some_and(|h| !h.is_null());
-                for k in ["startArrowhead", "endArrowhead"] {
-                    if s(v, k).is_some_and(|h| h != "arrow") {
-                        skip("arrowhead shapes other than an arrow (drawn as arrows)");
-                    }
-                }
-                match (start, end) {
-                    (false, false) => Kind::Line { points: points(v) },
-                    _ => Kind::Arrow { points: points(v) },
+                if style.start_head.is_none() && style.end_head.is_none() {
+                    Kind::Line { points: points(v) }
+                } else {
+                    Kind::Arrow { points: points(v) }
                 }
             }
             "freedraw" => {
@@ -320,15 +320,6 @@ fn convert(root: &Value) -> Imported {
             Kind::Line { .. } | Kind::Arrow { .. } | Kind::Freedraw { .. } => settle(&mut e),
             _ => {}
         }
-        // Only a start arrowhead: flip the arrow so its head is at the end.
-        let start_only = ty == "arrow"
-            && v.get("startArrowhead").is_some_and(|h| !h.is_null())
-            && v.get("endArrowhead").is_none_or(Value::is_null);
-        if start_only {
-            if let Kind::Arrow { points } = &mut e.kind {
-                points.reverse();
-            }
-        }
         // Bindings: kept as raw ends for now, aimed once every shape exists.
         let binding = |k: &str| -> Option<Binding> {
             let b = v.get(k).filter(|b| !b.is_null())?;
@@ -340,8 +331,7 @@ fn convert(root: &Value) -> Imported {
             })
         };
         if e.is_connector() {
-            let (a, b) = (binding("startBinding"), binding("endBinding"));
-            (e.start_binding, e.end_binding) = if start_only { (b, a) } else { (a, b) };
+            (e.start_binding, e.end_binding) = (binding("startBinding"), binding("endBinding"));
         }
         if let (Kind::Text { .. }, Some(c)) = (&e.kind, s(v, "containerId")) {
             contained.push((e, c.to_string()));
@@ -553,9 +543,9 @@ pub fn export(elements: &[Element], mut file: impl FnMut(&str) -> Option<(String
                 };
                 m.insert("startBinding".into(), b(&e.start_binding));
                 m.insert("endBinding".into(), b(&e.end_binding));
-                let start_head = arrow && e.style.start_head;
-                m.insert("startArrowhead".into(), if start_head { json!("arrow") } else { Value::Null });
-                m.insert("endArrowhead".into(), if arrow { json!("arrow") } else { Value::Null });
+                let head = |h: Option<Arrowhead>| h.filter(|_| arrow).map_or(Value::Null, |h| json!(h.name()));
+                m.insert("startArrowhead".into(), head(e.style.start_head));
+                m.insert("endArrowhead".into(), head(e.style.end_head));
                 m.insert("elbowed".into(), json!(elbow));
                 if elbow {
                     // As Excalidraw's own elbow arrows: no fixed segments, ends not special.
@@ -736,7 +726,7 @@ mod tests {
         assert_eq!(i.files.len(), 1);
         assert_eq!(i.skipped.get("embeddable elements"), Some(&1));
         assert_eq!(i.skipped.get("pictures without their file"), Some(&1));
-        assert_eq!(i.skipped.get("arrowhead shapes other than an arrow (drawn as arrows)"), Some(&1));
+        assert_eq!((a.style.start_head, a.style.end_head), (None, Some(Arrowhead::Triangle)));
         assert!(import(b"{\"type\":\"opencanvas\"}").is_none());
     }
 
@@ -785,13 +775,13 @@ mod tests {
         );
         let i = import(doc.as_bytes()).unwrap();
         assert!(i.skipped.is_empty(), "{:?}", i.skipped);
-        assert!(get(&i, "both").style.start_head);
-        assert!(!get(&i, "end").style.start_head);
-        // Only a start head: flipped, so the one head is at the end.
+        assert!(get(&i, "both").style.start_head.is_some());
+        assert!(!get(&i, "end").style.start_head.is_some());
+        // Only a start head: kept at the start, the arrow not turned around.
         let s = get(&i, "start");
-        assert!(!s.style.start_head);
-        assert_eq!(s.world_points(), vec![Point::new(100.0, 0.0), Point::new(0.0, 0.0)]);
-        // Export writes both heads back, and the round trip keeps them.
+        assert_eq!((s.style.start_head, s.style.end_head), (Some(Arrowhead::Arrow), None));
+        assert_eq!(s.world_points(), vec![Point::new(0.0, 0.0), Point::new(100.0, 0.0)]);
+        // Export writes the heads back, and the round trip keeps them.
         let out: Value = serde_json::from_str(&export(&i.elements, |_| None)).unwrap();
         let heads = |id: &str| {
             let e = out["elements"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap();
@@ -799,9 +789,84 @@ mod tests {
         };
         assert_eq!(heads("both"), (json!("arrow"), json!("arrow")));
         assert_eq!(heads("end"), (Value::Null, json!("arrow")));
+        assert_eq!(heads("start"), (json!("arrow"), Value::Null));
         let back = import(out.to_string().as_bytes()).unwrap();
-        assert!(get(&back, "both").style.start_head);
-        assert!(!get(&back, "end").style.start_head);
+        assert!(get(&back, "both").style.start_head.is_some());
+        assert!(!get(&back, "end").style.start_head.is_some());
+    }
+
+    /// Every Excalidraw arrowhead name, including the older crow's-foot and dot names: imported as
+    /// that kind at the end it was on, exported under the same name, with nothing noted as lost.
+    #[test]
+    fn every_arrowhead_kind_imports_and_exports_by_name() {
+        const KINDS: [&str; 18] = [
+            "arrow", "bar", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline",
+            "cardinality_one", "cardinality_many", "cardinality_one_or_many", "cardinality_exactly_one",
+            "cardinality_zero_or_one", "cardinality_zero_or_many", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many", "dot",
+        ];
+        let arrow = |id: &str, start: &str, end: &str| {
+            format!(
+                r##"{{"id":"{id}","type":"arrow","x":0,"y":0,"width":100,"height":50,"points":[[0,0],[100,50]],
+                "startArrowhead":{start},"endArrowhead":{end}}}"##
+            )
+        };
+        let q = |k: &str| format!("\"{k}\"");
+        let mut els = Vec::new();
+        for k in KINDS {
+            els.push(arrow(&format!("end-{k}"), "null", &q(k)));
+            els.push(arrow(&format!("start-{k}"), &q(k), "null"));
+            els.push(arrow(&format!("both-{k}"), &q(k), &q(k)));
+        }
+        let doc = format!(r#"{{"type":"excalidraw","version":2,"elements":[{}]}}"#, els.join(","));
+        let i = import(doc.as_bytes()).unwrap();
+        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        let out: Value = serde_json::from_str(&export(&i.elements, |_| None)).unwrap();
+        let heads = |id: &str| {
+            let e = out["elements"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap();
+            (e["startArrowhead"].clone(), e["endArrowhead"].clone())
+        };
+        for k in KINDS {
+            let h = Arrowhead::from_name(k).unwrap_or_else(|| panic!("{k}"));
+            assert_eq!(h.name(), k);
+            let (end, start, both) = (format!("end-{k}"), format!("start-{k}"), format!("both-{k}"));
+            // (a) import maps the kind, at the end it is on.
+            assert_eq!((get(&i, &end).style.start_head, get(&i, &end).style.end_head), (None, Some(h)), "{k}");
+            assert_eq!((get(&i, &start).style.start_head, get(&i, &start).style.end_head), (Some(h), None), "{k}");
+            assert_eq!((get(&i, &both).style.start_head, get(&i, &both).style.end_head), (Some(h), Some(h)), "{k}");
+            // (b) export writes the exact name back.
+            assert_eq!(heads(&end), (Value::Null, json!(k)), "{k}");
+            assert_eq!(heads(&start), (json!(k), Value::Null), "{k}");
+            assert_eq!(heads(&both), (json!(k), json!(k)), "{k}");
+        }
+        // An unknown name is drawn as an arrow, and said so.
+        let i = import(format!(r#"{{"type":"excalidraw","elements":[{}]}}"#, arrow("u", "null", "\"spiral\"")).as_bytes()).unwrap();
+        assert_eq!(get(&i, "u").style.end_head, Some(Arrowhead::Arrow));
+        assert_eq!(i.skipped.get("unknown arrowhead shapes (drawn as arrows)"), Some(&1));
+    }
+
+    /// (c) An arrow with only a start head keeps it at the start: its points run the same way and
+    /// its start and end stay bound to the same shapes, through import and export.
+    #[test]
+    fn start_only_arrow_keeps_its_head_points_and_bindings() {
+        let doc = r##"{"type":"excalidraw","elements":[
+            {"id":"a","type":"rectangle","x":0,"y":0,"width":100,"height":100},
+            {"id":"b","type":"rectangle","x":300,"y":200,"width":100,"height":100},
+            {"id":"s","type":"arrow","x":105,"y":50,"width":190,"height":200,"points":[[0,0],[100,0],[190,200]],
+             "startBinding":{"elementId":"a","focus":0,"gap":5},"endBinding":{"elementId":"b","focus":0,"gap":5},
+             "startArrowhead":"diamond","endArrowhead":null}]}"##;
+        let i = import(doc.as_bytes()).unwrap();
+        let s = get(&i, "s");
+        assert_eq!((s.style.start_head, s.style.end_head), (Some(Arrowhead::Diamond), None));
+        let pts = s.world_points();
+        assert_eq!(pts.first(), Some(&Point::new(105.0, 50.0)));
+        assert_eq!(pts.len(), 3);
+        assert_eq!((s.start_binding.as_ref().unwrap().element_id.as_str(), s.end_binding.as_ref().unwrap().element_id.as_str()), ("a", "b"));
+        let out: Value = serde_json::from_str(&export(&i.elements, |_| None)).unwrap();
+        let e = out["elements"].as_array().unwrap().iter().find(|e| e["id"] == "s").unwrap();
+        assert_eq!((e["startArrowhead"].clone(), e["endArrowhead"].clone()), (json!("diamond"), Value::Null));
+        assert_eq!((e["startBinding"]["elementId"].clone(), e["endBinding"]["elementId"].clone()), (json!("a"), json!("b")));
+        assert_eq!(e["points"][0], json!([0.0, 0.0]));
+        assert_eq!((e["x"].clone(), e["y"].clone()), (json!(105.0), json!(50.0)));
     }
 
     #[test]
@@ -903,7 +968,8 @@ mod tests {
         assert_eq!(i.files.len(), 1);
         assert_eq!(i.skipped.get("embeddable elements"), Some(&1));
         assert_eq!(i.skipped.get("filled shapes drawn with the line tool (kept as outlines)"), Some(&1));
-        assert_eq!(i.skipped.get("arrowhead shapes other than an arrow (drawn as arrows)"), Some(&1));
+        assert_eq!(elbow.style.end_head, Some(Arrowhead::Triangle));
+        assert_eq!(i.skipped.len(), 2, "{:?}", i.skipped);
         // And back out: Excalidraw's fields, then in again with nothing lost.
         let out = export(&i.elements, |id| (id == "3f2a9c").then(|| ("image/png".into(), vec![1, 2, 3])));
         let v: Value = serde_json::from_str(&out).unwrap();

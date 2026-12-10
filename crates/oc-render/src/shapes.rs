@@ -82,6 +82,26 @@ fn end_of(path: &BezPath, at_end: bool) -> Option<(Point, Point)> {
     Some((tip, toward))
 }
 
+/// Fill of hollow arrowheads: the light canvas, which dark mode maps to the dark canvas.
+pub const HEAD_HOLLOW: &str = "#fbfbfc";
+
+/// A rough drawing's outline, closed into one path that can be filled (Excalidraw's
+/// `fillArrowheadOutline`: later moves become lines).
+fn rough_outline(pieces: Vec<Piece>) -> BezPath {
+    let mut out = BezPath::new();
+    for p in pieces {
+        if let Piece::Outline(path) = p {
+            for el in path.elements() {
+                match *el {
+                    PathEl::MoveTo(q) if !out.elements().is_empty() => out.line_to(q),
+                    el => out.push(el),
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Pen diameter of a drawing for a stroke width.
 pub fn pen_size(stroke_width: f64) -> f64 {
     stroke_width * 2.0 + 0.5
@@ -155,39 +175,64 @@ pub fn build(e: &Element) -> Built {
             let mut heads = Vec::new();
             if matches!(e.kind, Kind::Arrow { .. }) && pts.len() >= 2 {
                 let cx = geom::HeadContext { stroke_width: sw, elbow, curved };
-                if let Some((tip, toward)) = end_of(&line, true) {
-                    heads.extend(geom::arrowhead_points(&pts, tip, toward, cx));
+                if let (Some(h), Some((tip, toward))) = (st.end_head, end_of(&line, true)) {
+                    heads.extend(geom::head_parts(&pts, tip, toward, cx, h));
                 }
-                if st.start_head {
+                if let (Some(h), Some((tip, toward))) = (st.start_head, end_of(&line, false)) {
                     let rev: Vec<Point> = pts.iter().rev().copied().collect();
-                    if let Some((tip, toward)) = end_of(&line, false) {
-                        heads.extend(geom::arrowhead_points(&rev, tip, toward, cx));
-                    }
+                    heads.extend(geom::head_parts(&rev, tip, toward, cx, h));
                 }
             }
             prims.push(Prim { path: line, paint: Paint::Stroke(outline_pen), color: stroke_color });
-            // Heads are solid (dotted arrows get finer dots), drawn as two lines into the tip.
-            let head_pen = match st.stroke_style {
+            // Heads are solid (dotted arrows get finer dots on their head lines).
+            let solid_pen = pen(if st.stroke_style == StrokeStyle::Solid { sw } else { sw + 0.5 });
+            let line_pen = match st.stroke_style {
                 StrokeStyle::Dotted => pen(sw + 0.5).with_dashes(0.0, [1.5, 6.0 + (sw - 1.0) - 1.0]),
-                _ => pen(if st.stroke_style == StrokeStyle::Solid { sw } else { sw + 0.5 }),
+                _ => solid_pen.clone(),
             };
-            for [tip, a, b] in heads {
-                if sketchy {
-                    let ho = rough::with_roughness(o.clone(), st.roughness().min(1.0).min(o.roughness.unwrap_or(1.0) as f64));
-                    for side in [a, b] {
-                        for p in rough::line(side, tip, ho.clone()) {
-                            if let Piece::Outline(path) = p {
-                                prims.push(Prim { path, paint: Paint::Stroke(head_pen.clone()), color: stroke_color });
+            // Hollow heads are filled with the canvas, as Excalidraw fills them with its background.
+            let canvas = color(HEAD_HOLLOW, st.opacity);
+            let head_options = |max_roughness: f64| {
+                let mut ho = rough::with_roughness(o.clone(), st.roughness().min(max_roughness).min(o.roughness.unwrap_or(1.0) as f64));
+                ho.disable_multi_stroke = Some(true);
+                ho.preserve_vertices = Some(true);
+                ho
+            };
+            for part in heads {
+                // The outline of a filled head, as one path.
+                let outline = match &part {
+                    geom::HeadPart::Lines(lines) => {
+                        for &[a, b] in lines {
+                            if sketchy {
+                                let ho = rough::with_roughness(o.clone(), st.roughness().min(1.0).min(o.roughness.unwrap_or(1.0) as f64));
+                                for p in rough::line(a, b, ho) {
+                                    if let Piece::Outline(path) = p {
+                                        prims.push(Prim { path, paint: Paint::Stroke(line_pen.clone()), color: stroke_color });
+                                    }
+                                }
+                            } else {
+                                let mut path = BezPath::new();
+                                path.move_to(a);
+                                path.line_to(b);
+                                prims.push(Prim { path, paint: Paint::Stroke(line_pen.clone()), color: stroke_color });
                             }
                         }
+                        continue;
                     }
-                } else {
-                    let mut path = BezPath::new();
-                    path.move_to(a);
-                    path.line_to(tip);
-                    path.line_to(b);
-                    prims.push(Prim { path, paint: Paint::Stroke(head_pen.clone()), color: stroke_color });
-                }
+                    geom::HeadPart::Polygon { points, .. } if sketchy => rough_outline(rough::polygon(points, head_options(1.0))),
+                    geom::HeadPart::Polygon { points, .. } => {
+                        let mut p = geom::polyline(points);
+                        p.close_path();
+                        p
+                    }
+                    geom::HeadPart::Circle { center, diameter, .. } if sketchy => {
+                        rough_outline(rough::circle(*center, *diameter, head_options(0.5)))
+                    }
+                    geom::HeadPart::Circle { center, diameter, .. } => vello::kurbo::Circle::new(*center, diameter / 2.0).to_path(0.1),
+                };
+                let hollow = matches!(part, geom::HeadPart::Polygon { hollow: true, .. } | geom::HeadPart::Circle { hollow: true, .. });
+                prims.push(Prim { path: outline.clone(), paint: Paint::Fill, color: if hollow { canvas } else { stroke_color } });
+                prims.push(Prim { path: outline, paint: Paint::Stroke(solid_pen.clone()), color: stroke_color });
             }
         }
         Kind::Sticky { text, font_size } => {
@@ -267,14 +312,6 @@ pub fn build(e: &Element) -> Built {
     Built { prims, text_start }
 }
 
-#[cfg(test)]
-fn end_point(el: &PathEl) -> Option<Point> {
-    match el {
-        PathEl::MoveTo(p) | PathEl::LineTo(p) => Some(*p),
-        _ => None,
-    }
-}
-
 fn push_rough(prims: &mut Vec<Prim>, pieces: Vec<Piece>, outline: &Stroke, sw: f64, stroke: Color, fill: Color) {
     // Fill first, outline on top.
     let mut outlines = Vec::new();
@@ -340,7 +377,7 @@ pub fn hatch(outline: &BezPath, angle_deg: f64, gap: f64) -> BezPath {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oc_model::{Style, TextAlign};
+    use oc_model::{Arrowhead, Style, TextAlign};
 
     fn el(kind: Kind, style: Style) -> Element {
         Element::new(kind, Rect::new(0.0, 0.0, 120.0, 80.0), style, "a0".into())
@@ -376,12 +413,23 @@ mod tests {
         }
     }
 
+    fn head_points(parts: &[geom::HeadPart]) -> Vec<Point> {
+        parts
+            .iter()
+            .flat_map(|p| match p {
+                geom::HeadPart::Lines(l) => l.iter().flatten().copied().collect(),
+                geom::HeadPart::Polygon { points, .. } => points.clone(),
+                geom::HeadPart::Circle { center, .. } => vec![*center],
+            })
+            .collect()
+    }
+
     #[test]
     fn elbow_arrowhead_follows_the_last_segment() {
         let pts = [Point::new(0.0, 0.0), Point::new(60.0, 0.0), Point::new(60.0, 80.0), Point::new(120.0, 80.0)];
-        let head = geom::arrowhead(&pts, 2.0).unwrap();
+        let heads = geom::arrowheads(&pts, 2.0, None, Some(Arrowhead::Arrow));
         // Both barbs sit behind the tip on the last (horizontal) segment's side.
-        for p in head.elements().iter().filter_map(end_point) {
+        for p in head_points(&heads[0]) {
             assert!(p.x <= 120.01 && p.x > 90.0, "{p:?}");
         }
     }
@@ -389,24 +437,118 @@ mod tests {
     #[test]
     fn both_heads_draw_a_head_at_each_end() {
         let elbow = Kind::Arrow { points: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 80.0], [120.0, 80.0]] };
+        let start = Some(Arrowhead::Arrow);
         for look in [Look::Clean, Look::Sketchy] {
             let one = build(&el(elbow.clone(), Style { look, ..Style::default() })).prims.len();
-            let two = build(&el(elbow.clone(), Style { look, start_head: true, ..Style::default() })).prims.len();
+            let two = build(&el(elbow.clone(), Style { look, start_head: start, ..Style::default() })).prims.len();
             assert!(two > one, "{look:?}: {one} -> {two}");
-            // A line never gets heads, even with the flag set.
+            // A start head alone draws as many prims as an end head alone.
+            let only_start = Style { look, start_head: start, end_head: None, ..Style::default() };
+            assert_eq!(build(&el(elbow.clone(), only_start)).prims.len(), one, "{look:?}");
+            // A line never gets heads, even with them set.
             let line = Kind::Line { points: vec![[0.0, 0.0], [120.0, 80.0]] };
             let a = build(&el(line.clone(), Style { look, ..Style::default() })).prims.len();
-            let b = build(&el(line, Style { look, start_head: true, ..Style::default() })).prims.len();
+            let b = build(&el(line, Style { look, start_head: start, ..Style::default() })).prims.len();
             assert_eq!(a, b);
         }
         let pts = [Point::new(0.0, 0.0), Point::new(60.0, 0.0), Point::new(60.0, 80.0), Point::new(120.0, 80.0)];
-        let heads = geom::arrowheads(&pts, 2.0, true);
+        let heads = geom::arrowheads(&pts, 2.0, start, Some(Arrowhead::Arrow));
         assert_eq!(heads.len(), 2);
         // The start head sits on the first (horizontal) segment, its tip at the first point.
-        for p in heads[1].elements().iter().filter_map(end_point) {
+        for p in head_points(&heads[1]) {
             assert!(p.x >= -0.01 && p.x < 30.0 && p.y.abs() < 10.0, "{p:?}");
         }
-        assert_eq!(geom::arrowheads(&pts, 2.0, false).len(), 1);
+        assert_eq!(geom::arrowheads(&pts, 2.0, None, Some(Arrowhead::Arrow)).len(), 1);
+        // Only a start head: one head, at the start.
+        let only = geom::arrowheads(&pts, 2.0, start, None);
+        assert_eq!(only.len(), 1);
+        assert!(head_points(&only[0]).iter().all(|p| p.x < 30.0 && p.y.abs() < 10.0));
+    }
+
+    /// Every head kind draws what Excalidraw draws for it, at start and end, clean and sketchy:
+    /// open heads as strokes, filled heads as a fill (stroke colour, or the canvas when hollow)
+    /// under a stroke.
+    #[test]
+    fn every_arrowhead_kind_draws_its_parts() {
+        use Arrowhead as A;
+        // (kind, line strokes, filled shapes, hollow shapes)
+        let kinds = [
+            (A::Arrow, 2, 0, 0),
+            (A::Bar, 2, 0, 0),
+            (A::Circle, 0, 1, 0),
+            (A::Dot, 0, 1, 0),
+            (A::CircleOutline, 0, 0, 1),
+            (A::Triangle, 0, 1, 0),
+            (A::TriangleOutline, 0, 0, 1),
+            (A::Diamond, 0, 1, 0),
+            (A::DiamondOutline, 0, 0, 1),
+            (A::CardinalityOne, 1, 0, 0),
+            (A::CrowfootOne, 1, 0, 0),
+            (A::CardinalityMany, 2, 0, 0),
+            (A::CrowfootMany, 2, 0, 0),
+            (A::CardinalityOneOrMany, 3, 0, 0),
+            (A::CrowfootOneOrMany, 3, 0, 0),
+            (A::CardinalityExactlyOne, 2, 0, 0),
+            (A::CardinalityZeroOrOne, 1, 0, 1),
+            (A::CardinalityZeroOrMany, 2, 0, 1),
+        ];
+        let arrow = Kind::Arrow { points: vec![[0.0, 0.0], [120.0, 80.0]] };
+        let ink = color(oc_model::element::INK, 1.0);
+        let canvas = color(HEAD_HOLLOW, 1.0);
+        // Hollow heads show the canvas in either theme.
+        assert_eq!(canvas, Theme::Light.canvas());
+        assert_eq!(Theme::Dark.map(canvas).to_rgba8(), Theme::Dark.canvas().to_rgba8());
+        for (h, lines, filled, hollow) in kinds {
+            for look in [Look::Clean, Look::Sketchy] {
+                for (start_head, end_head) in [(None, Some(h)), (Some(h), None), (Some(h), Some(h))] {
+                    let b = build(&el(arrow.clone(), Style { look, start_head, end_head, ..Style::default() }));
+                    let ends = start_head.is_some() as usize + end_head.is_some() as usize;
+                    let heads = &b.prims[1..];
+                    let fills = |c| heads.iter().filter(|p| matches!(p.paint, Paint::Fill) && p.color == c).count();
+                    assert_eq!(fills(ink), filled * ends, "{h:?} {look:?}");
+                    assert_eq!(fills(canvas), hollow * ends, "{h:?} {look:?}");
+                    let strokes = heads.iter().filter(|p| matches!(p.paint, Paint::Stroke(_))).count();
+                    if look == Look::Clean {
+                        assert_eq!(strokes, (lines + filled + hollow) * ends, "{h:?}");
+                    } else {
+                        assert!(strokes >= (lines + filled + hollow) * ends, "{h:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Head sizes as Excalidraw's `getArrowheadSize` / `getArrowheadPoints` give them on a long arrow.
+    #[test]
+    fn arrowhead_kinds_have_excalidraws_sizes() {
+        use Arrowhead as A;
+        let pts = [Point::new(0.0, 0.0), Point::new(300.0, 0.0)];
+        let parts = |h| geom::arrowheads(&pts, 2.0, None, Some(h)).remove(0);
+        let tip = pts[1];
+        // Triangle: 15 long, 25° sides.
+        let geom::HeadPart::Polygon { points, hollow: false } = &parts(A::Triangle)[0] else { panic!() };
+        assert_eq!(points[0], tip);
+        assert!((points[1].distance(tip) - 15.0).abs() < 1e-9);
+        assert!(((points[1].y.abs()).atan2(tip.x - points[1].x).to_degrees() - 25.0).abs() < 1e-9);
+        // Diamond: 12 sides at 25°, its back corner 24 behind the tip.
+        let geom::HeadPart::Polygon { points, hollow: true } = &parts(A::DiamondOutline)[0] else { panic!() };
+        assert!((points[2].x - 276.0).abs() < 1e-9 && points[2].y.abs() < 1e-9);
+        // Circle: centred on the tip, 15 + stroke width - 2 across.
+        let geom::HeadPart::Circle { center, diameter, .. } = parts(A::Circle)[0] else { panic!() };
+        assert_eq!((center, diameter), (tip, 15.0));
+        // Bar: 15 to each side of the tip, square to the line.
+        let geom::HeadPart::Lines(l) = &parts(A::Bar)[0] else { panic!() };
+        assert!((l[0][0] - Point::new(300.0, -15.0)).hypot() < 1e-9 || (l[0][0] - Point::new(300.0, 15.0)).hypot() < 1e-9);
+        // One: a bar 20 · cos 25° behind the tip.
+        let geom::HeadPart::Lines(l) = &parts(A::CardinalityOne)[0] else { panic!() };
+        assert!((l[0][0].x - (300.0 - 20.0 * 25f64.to_radians().cos())).abs() < 1e-9);
+        // Many: a crow's foot from 15 behind the tip, opening onto the tip's sides.
+        let geom::HeadPart::Lines(l) = &parts(A::CardinalityMany)[0] else { panic!() };
+        assert!((l[0][1] - Point::new(285.0, 0.0)).hypot() < 1e-9 && (l[0][0].x - 300.0).abs() > 0.1);
+        // Zero or many: a hollow 12 wide circle 1.5 heads back.
+        let ps = parts(A::CardinalityZeroOrMany);
+        let geom::HeadPart::Circle { center, diameter, hollow: true } = ps[1] else { panic!() };
+        assert!((center.x - 277.5).abs() < 1e-9 && (diameter - 12.0).abs() < 1e-9);
     }
 
     #[test]

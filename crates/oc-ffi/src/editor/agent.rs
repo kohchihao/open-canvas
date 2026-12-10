@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use oc_model::connect;
 use oc_model::kurbo::{Point, Rect};
-use oc_model::{ArrowType, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign, geom};
+use oc_model::{ArrowType, Arrowhead, Binding, Corners, Element, FillStyle, Kind, Look, StrokeStyle, Style, TextAlign, geom};
 use oc_render::text;
 use serde_json::{Map, Value, json};
 
@@ -154,7 +154,8 @@ const LOOKS: &[(&str, Look)] = &[("clean", Look::Clean), ("sketchy", Look::Sketc
 const CORNERS: &[(&str, Corners)] = &[("round", Corners::Round), ("sharp", Corners::Sharp)];
 const ALIGNS: &[(&str, TextAlign)] = &[("left", TextAlign::Left), ("center", TextAlign::Center), ("centre", TextAlign::Center), ("right", TextAlign::Right)];
 const ARROW_TYPES: &[(&str, ArrowType)] = &[("straight", ArrowType::Straight), ("elbow", ArrowType::Elbow)];
-const HEADS: &[(&str, bool)] = &[("end", false), ("both", true)];
+/// Which ends have a head: (start, end).
+const HEADS: &[(&str, (bool, bool))] = &[("end", (false, true)), ("both", (true, true)), ("start", (true, false)), ("none", (false, false))];
 
 /// Applies the style fields present in `f` to `s`.
 fn apply_style(f: &Fields, s: &mut Style) -> R<()> {
@@ -194,8 +195,10 @@ fn apply_style(f: &Fields, s: &mut Style) -> R<()> {
     if let Some(v) = f.one_of("arrow_type", ARROW_TYPES)? {
         s.arrow_type = v;
     }
-    if let Some(v) = f.one_of("arrowheads", HEADS)? {
-        s.start_head = v;
+    if let Some((start, end)) = f.one_of("arrowheads", HEADS)? {
+        // An end keeps the kind it has; a new head is an arrow.
+        s.start_head = start.then(|| s.start_head.unwrap_or(Arrowhead::Arrow));
+        s.end_head = end.then(|| s.end_head.unwrap_or(Arrowhead::Arrow));
     }
     Ok(())
 }
@@ -839,8 +842,11 @@ pub fn api_element(e: &Element) -> Value {
         if s.arrow_type == ArrowType::Elbow {
             o.insert("arrow_type".into(), json!("elbow"));
         }
-        if matches!(e.kind, Kind::Arrow { .. }) && s.start_head {
-            o.insert("arrowheads".into(), json!("both"));
+        if matches!(e.kind, Kind::Arrow { .. }) {
+            let heads = HEADS.iter().find(|(_, h)| *h == (s.start_head.is_some(), s.end_head.is_some()));
+            if let Some((name, _)) = heads.filter(|(n, _)| *n != "end") {
+                o.insert("arrowheads".into(), json!(name));
+            }
         }
     } else {
         for (k, v) in [("x", e.x), ("y", e.y), ("width", e.width), ("height", e.height)] {
@@ -949,7 +955,7 @@ mod tests {
         let arrow = e.doc.scene.live().find(|x| matches!(x.kind, Kind::Arrow { .. })).unwrap().clone();
         assert_eq!(arrow.start_binding.as_ref().unwrap().element_id, a.id);
         assert_eq!(arrow.end_binding.as_ref().unwrap().element_id, added.refs["b"]);
-        assert!(arrow.style.start_head);
+        assert!(arrow.style.start_head.is_some());
         let p = arrow.world_points();
         assert!(p[0].x > 159.0 && p[0].x < 170.0, "{p:?}");
         assert!(get(&e, &a.id).bound_elements.contains(&arrow.id));
@@ -1061,7 +1067,7 @@ mod tests {
         assert_eq!(e.doc.undo_label(), Some("Changed by Claude Code"));
         let after = get(&e, l).world_points();
         assert!(after[1].y > before[1].y + 50.0, "the arrow follows the moved shape: {before:?} → {after:?}");
-        assert!(get(&e, l).style.start_head);
+        assert!(get(&e, l).style.start_head.is_some());
         assert!(get(&e, t).width > 40.0);
         // Re-attach the end to c.
         e.agent_update(json!([{"id": l, "end": c}]).as_array().unwrap(), "Changed by Claude Code").unwrap();

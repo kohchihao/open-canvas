@@ -86,6 +86,11 @@ pub fn ellipse(w: f64, h: f64, mut o: Options) -> Vec<Piece> {
     pieces(Generator::default().ellipse::<f64>(w / 2.0, h / 2.0, w, h, &Some(o)))
 }
 
+/// A circle around `c` (Rough.js `circle`), for round arrowheads.
+pub fn circle(c: Point, diameter: f64, o: Options) -> Vec<Piece> {
+    pieces(Generator::default().ellipse::<f64>(c.x, c.y, diameter, diameter, &Some(o)))
+}
+
 pub fn line(a: Point, b: Point, o: Options) -> Vec<Piece> {
     pieces(Generator::default().line::<f64>(a.x, a.y, b.x, b.y, &Some(o)))
 }

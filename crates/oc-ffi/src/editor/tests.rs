@@ -951,27 +951,27 @@ fn arrows_get_a_head_at_both_ends_and_undo_back_to_one() {
     e.set_tool(Tool::Line);
     drag(&mut e, (0.0, 100.0), (200.0, 100.0), false);
     let line = e.selection[0].clone();
-    assert!(!e.doc.scene.get(&id).unwrap().style.start_head);
+    assert!(!e.doc.scene.get(&id).unwrap().style.start_head.is_some());
     select(&mut e, &[&id, &line]);
     e.set_start_head(true);
     assert_eq!(e.doc.undo_label(), Some("Change Arrowheads"));
-    assert!(e.doc.scene.get(&id).unwrap().style.start_head);
+    assert!(e.doc.scene.get(&id).unwrap().style.start_head.is_some());
     // Lines have no heads to change.
-    assert!(!e.doc.scene.get(&line).unwrap().style.start_head);
+    assert!(!e.doc.scene.get(&line).unwrap().style.start_head.is_some());
     // The next arrow drawn keeps the choice.
     let next = arrow(&mut e, (0.0, 200.0), (200.0, 200.0));
-    assert!(e.doc.scene.get(&next).unwrap().style.start_head);
+    assert!(e.doc.scene.get(&next).unwrap().style.start_head.is_some());
     e.undo(); // the new arrow
     e.undo(); // the heads
-    assert!(!e.doc.scene.get(&id).unwrap().style.start_head);
+    assert!(!e.doc.scene.get(&id).unwrap().style.start_head.is_some());
     e.redo();
-    assert!(e.doc.scene.get(&id).unwrap().style.start_head);
+    assert!(e.doc.scene.get(&id).unwrap().style.start_head.is_some());
     // Setting what is already there adds no undo step.
     select(&mut e, &[&id]);
     e.set_start_head(true);
     assert_eq!(e.doc.undo_label(), Some("Change Arrowheads"));
     e.undo();
-    assert!(!e.doc.scene.get(&id).unwrap().style.start_head);
+    assert!(!e.doc.scene.get(&id).unwrap().style.start_head.is_some());
 }
 
 /// Does any segment of `pts` pass through the inside of `b`?

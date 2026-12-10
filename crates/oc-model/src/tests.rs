@@ -1,6 +1,6 @@
 use kurbo::{Point, Rect, Shape};
 
-use crate::element::{Corners, Element, FillStyle, Kind, Style};
+use crate::element::{Arrowhead, Corners, Element, FillStyle, Kind, Style};
 use crate::geom;
 use crate::history::Document;
 use crate::scene::Scene;
@@ -184,10 +184,21 @@ fn start_head_defaults_off_and_round_trips() {
     let mut e = Element::new(k, Rect::new(0.0, 0.0, 100.0, 0.0), Style::default(), "a0".into());
     // Documents saved before double-headed arrows have no field: one head, at the end.
     let json = serde_json::to_string(&e).unwrap();
-    assert!(!json.contains("start_head"), "{json}");
+    assert!(!json.contains("start_head") && !json.contains("end_head"), "{json}");
     let old: Element = serde_json::from_str(&json).unwrap();
-    assert!(!old.style.start_head);
-    e.style.start_head = true;
+    assert_eq!((old.style.start_head, old.style.end_head), (None, Some(Arrowhead::Arrow)));
+    e.style.start_head = Some(Arrowhead::Arrow);
     let back: Element = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
-    assert!(back.style.start_head);
+    assert_eq!(back.style.start_head, Some(Arrowhead::Arrow));
+    // Documents from when the start head was a flag.
+    let flag = json.replace("\"seed\"", "\"start_head\":true,\"seed\"");
+    let flagged: Element = serde_json::from_str(&flag).unwrap();
+    assert_eq!((flagged.style.start_head, flagged.style.end_head), (Some(Arrowhead::Arrow), Some(Arrowhead::Arrow)));
+    let off: Element = serde_json::from_str(&json.replace("\"seed\"", "\"start_head\":false,\"seed\"")).unwrap();
+    assert_eq!(off.style.start_head, None);
+    // Any kind at either end, and no end head, round-trip.
+    e.style.start_head = Some(Arrowhead::CardinalityZeroOrMany);
+    e.style.end_head = None;
+    let back: Element = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+    assert_eq!((back.style.start_head, back.style.end_head), (Some(Arrowhead::CardinalityZeroOrMany), None));
 }

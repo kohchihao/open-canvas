@@ -31,8 +31,10 @@ pub mod palette {
     pub const ROSE: Color = Color::from_rgb8(0xf4, 0xd8, 0xe6);
     pub const FILLS: [Color; 4] = [TINT, SAND, MINT, ROSE];
     /// Dark-theme values for the swatches. Ink and Tint come from the mockup; the other fills are
-    /// deeper, more saturated versions of the pastels so the four stay apart on #1b1b1d.
-    pub const DARK: [(Color, Color); 5] = [
+    /// deeper, more saturated versions of the pastels so the four stay apart on #1b1b1d. The
+    /// light canvas (what hollow arrowheads are filled with) becomes the dark canvas.
+    pub const DARK: [(Color, Color); 6] = [
+        (Color::from_rgb8(0xfb, 0xfb, 0xfc), Color::from_rgb8(0x1b, 0x1b, 0x1d)),
         (INK, Color::from_rgb8(0xe4, 0xe4, 0xea)),
         (TINT, Color::from_rgb8(0x2e, 0x31, 0x50)),
         (SAND, Color::from_rgb8(0x5a, 0x4c, 0x1c)),
