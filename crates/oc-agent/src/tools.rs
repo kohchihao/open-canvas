@@ -57,7 +57,7 @@ fn element_spec() -> Value {
         "start": end_schema(),
         "end": end_schema(),
         "arrow_type": {"type": "string", "enum": ["straight", "elbow"], "description": "Elbow: right-angled route between bound shapes."},
-        "arrowheads": {"type": "string", "enum": ["end", "both"], "description": "Arrows: a head at the end (default) or at both ends."},
+        "arrowheads": {"type": "string", "enum": ["end", "both", "start", "none"], "description": "Arrows: which ends have a head; at the end by default."},
         "locked": {"type": "boolean"}
     });
     props.as_object_mut().unwrap().extend(style_props().as_object().unwrap().clone());

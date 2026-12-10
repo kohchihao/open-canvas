@@ -76,6 +76,76 @@ pub enum ArrowType {
     Elbow,
 }
 
+/// The mark at one end of an arrow, as Excalidraw names it. The crow's-foot and "dot" names are
+/// what older Excalidraw files call the cardinality and circle heads; they are kept as read so an
+/// export writes the same name back, and drawn as their new names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Arrowhead {
+    Arrow,
+    Bar,
+    Circle,
+    CircleOutline,
+    Triangle,
+    TriangleOutline,
+    Diamond,
+    DiamondOutline,
+    CardinalityOne,
+    CardinalityMany,
+    CardinalityOneOrMany,
+    CardinalityExactlyOne,
+    CardinalityZeroOrOne,
+    CardinalityZeroOrMany,
+    CrowfootOne,
+    CrowfootMany,
+    CrowfootOneOrMany,
+    Dot,
+}
+
+impl Arrowhead {
+    /// The Excalidraw name (`startArrowhead` / `endArrowhead`).
+    pub fn name(self) -> String {
+        serde_json::to_value(self).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        serde_json::from_value(serde_json::Value::String(name.into())).ok()
+    }
+
+    /// The head this one is drawn as (Excalidraw's `normalizeArrowhead`).
+    pub fn drawn(self) -> Self {
+        match self {
+            Arrowhead::CrowfootOne => Arrowhead::CardinalityOne,
+            Arrowhead::CrowfootMany => Arrowhead::CardinalityMany,
+            Arrowhead::CrowfootOneOrMany => Arrowhead::CardinalityOneOrMany,
+            Arrowhead::Dot => Arrowhead::Circle,
+            h => h,
+        }
+    }
+}
+
+/// `start_head` was a flag before arrowheads had kinds: `true` was an "arrow" head.
+fn start_head_or_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Arrowhead>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Field {
+        Flag(bool),
+        Head(Option<Arrowhead>),
+    }
+    Ok(match Field::deserialize(d)? {
+        Field::Flag(on) => on.then_some(Arrowhead::Arrow),
+        Field::Head(h) => h,
+    })
+}
+
+fn arrow_head() -> Option<Arrowhead> {
+    Some(Arrowhead::Arrow)
+}
+
+fn is_arrow_head(h: &Option<Arrowhead>) -> bool {
+    *h == arrow_head()
+}
+
 /// One end of a line or arrow attached to a shape. `focus` is the point the end aims at, in the
 /// shape's box as fractions (0..1, so it follows moves, resizes and rotations); `gap` is the space
 /// between the end and the shape's outline.
@@ -104,9 +174,12 @@ pub struct Style {
     /// Lines and arrows only.
     #[serde(default)]
     pub arrow_type: ArrowType,
-    /// Arrows only: a head at the start too (an arrow always has one at its end).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub start_head: bool,
+    /// Arrows only: the head at the start, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "start_head_or_flag")]
+    pub start_head: Option<Arrowhead>,
+    /// Arrows only: the head at the end, if any. Documents from before it existed had an arrow.
+    #[serde(default = "arrow_head", skip_serializing_if = "is_arrow_head")]
+    pub end_head: Option<Arrowhead>,
     pub seed: u64,
     /// How hand-drawn a Sketchy shape is, as Excalidraw's `roughness`: 1 (artist) when unset, 2
     /// (cartoonist) from Excalidraw files. Clean shapes ignore it.
@@ -129,7 +202,8 @@ impl Default for Style {
             look: Look::Clean,
             corners: Corners::Round,
             arrow_type: ArrowType::Straight,
-            start_head: false,
+            start_head: None,
+            end_head: arrow_head(),
             seed: 1,
             roughness: None,
         }

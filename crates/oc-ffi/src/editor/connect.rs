@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use oc_model::connect::{self, ElbowEnd, ElbowRoute, MidSegment};
 use oc_model::kurbo::{Point, Rect};
-use oc_model::{ArrowType, Binding, Element, Kind};
+use oc_model::{ArrowType, Arrowhead, Binding, Element, Kind, Style};
 
 use super::Editor;
 
@@ -252,19 +252,24 @@ impl Editor {
     }
 
     /// Gives the selected arrows a head at the start too, or only at the end (one undo step).
-    /// An arrow always keeps its end head; lines are left alone.
+    /// Both keep an end head (an arrow if they had none); a new start head is the end's kind.
+    /// Lines are left alone.
     pub fn set_start_head(&mut self, on: bool) {
-        self.style.start_head = on;
+        let heads = |s: &Style| {
+            let end = s.end_head.or(Some(Arrowhead::Arrow));
+            (if on { s.start_head.or(end) } else { None }, end)
+        };
+        (self.style.start_head, self.style.end_head) = heads(&self.style);
         let sel: Vec<Element> = self
             .selected()
             .into_iter()
-            .filter(|e| matches!(e.kind, Kind::Arrow { .. }) && e.style.start_head != on)
+            .filter(|e| matches!(e.kind, Kind::Arrow { .. }) && heads(&e.style) != (e.style.start_head, e.style.end_head))
             .cloned()
             .collect();
         if !sel.is_empty() {
             self.doc.begin("Change Arrowheads");
             for mut e in sel {
-                e.style.start_head = on;
+                (e.style.start_head, e.style.end_head) = heads(&e.style);
                 self.doc.put(e);
             }
             self.commit();
